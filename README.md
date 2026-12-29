@@ -8,7 +8,7 @@ You’ll need an Apple silicon Mac running macOS 15 or later with Switchblade in
 
 ### Install with AI
 
-Copy the prompt below and paste it into an AI assistant that can run commands on your Mac. Review the permissions when it asks. Coffee Basic can save its own settings and open Switchblade and HTTPS links.
+Copy the prompt below and paste it into an AI assistant that can run commands on your Mac. Coffee Basic requests permission to save its own settings and open Switchblade and HTTPS links. After installation, the assistant will ask about Coffee Helper and Automatic Updates separately. You can choose either, both or neither.
 
 ```text
 Install Coffee Basic on my Mac using the Switchblade CLI at
@@ -20,9 +20,19 @@ Install Coffee Basic on my Mac using the Switchblade CLI at
    Show me the requested permissions and wait for my approval. If the
    terminal requires --yes, rerun with that flag only after I approve.
 3. Run `ext list --json` again. Verify that Coffee and Toggle Caffeinate
-   are listed, then tell me how to open Coffee in Switchblade.
+   are listed before continuing.
+4. Ask me both questions and wait for my answers.
+   - Do you want to install Coffee Helper? It starts at login and adds
+     a live mug widget, timers, schedules and app-based sessions.
+   - Do you want to enable Automatic Updates? Coffee will check GitHub
+     daily and install verified updates when idle, even without the helper.
+5. If I decline both, keep Basic and skip the download. If I choose
+   one or both, download the official installer from GitHub.
+   https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip
+   Unzip it and ask me to open Coffee Installer. Guide me through turning
+   on only the options I chose and clicking Update Coffee or Install Coffee.
 
-Leave Coffee Helper, automatic updates and Keep Awake unchanged.
+Show me how to open Coffee in Switchblade. Leave Keep Awake unchanged.
 ```
 
 ### Install in Terminal
