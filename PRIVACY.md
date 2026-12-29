@@ -1,30 +1,39 @@
-# Local data and compatibility
+# Local data and permissions
 
-## What runs
+## Coffee Basic
 
-Coffee uses a sandboxed WebAssembly plugin and a native helper that runs as your macOS user. Coffee Installer includes the prebuilt helper and registers `local.switchblade.coffee` as a per-user LaunchAgent. The helper continues to run after you quit Switchblade. Logging out ends manual sessions. Weekly schedules persist.
+Basic runs inside Switchblade's WebAssembly sandbox. It can remember whether you dismissed the helper offer and open two kinds of links. The Keep Awake toggle uses a Switchblade command link. A download action opens the Coffee Installer ZIP on GitHub in your browser. The installation notice in the widget does not contact a server. Basic needs no local service, pairing key or network permission of its own.
 
-The plugin and helper use a loopback-only HTTP connection. Installation creates a random local key and chooses a port. The helper requires that key on every request and accepts a fixed list of actions. Coffee has no analytics service or cloud account. The helper has the permissions of your macOS user and runs outside the WebAssembly sandbox.
+The standard installer downloads `switchblade.toml` and `plugin.wasm` from GitHub Releases. As with other downloads, GitHub receives an ordinary request. With both optional switches off, Coffee installs no native background jobs.
 
-The optional **Download Coffee Installer** shortcut opens a GitHub Releases download in your browser. GitHub receives an ordinary download request. You can skip this shortcut and download Coffee Installer directly. The installer does not fetch executable files during setup.
+## Optional Coffee Helper
 
-## What Coffee reads
+The helper runs as your macOS user outside the plugin sandbox. A per-user login item keeps it available when the launcher is closed. An authenticated loopback connection on `127.0.0.1` connects it to the advanced plugin. The installer generates the key and chooses the port on your Mac.
 
-- **Power and processes.** Status checks read process names and IDs to count other `caffeinate` processes and check Switchblade’s Keep Awake assertion. When requested, the app picker lists running apps and Sleep Blockers reads macOS power assertions. These can contain app names and activity descriptions.
+- **Power and processes.** Coffee checks process names and IDs to count other `caffeinate` processes. It checks Switchblade’s Keep Awake assertion to show a combined status. When requested, the app picker lists running apps and Sleep Blockers reads power assertions, which can include activity descriptions.
 - **Battery.** Battery and adapter checks run when the corresponding power features are enabled.
-- **Widget activation.** Switchblade 0.1.4 exposes a single card action. Coffee checks the current pointer, button state, elapsed input-event times, launcher window geometry and the launcher’s semantic UI tree when the widget is activated. It uses these to distinguish the mug from the text. It does not read typed characters, install an event tap or take screenshots. The latest route and an activation count stay in memory until the helper exits. A delayed click, a virtual cursor or a future layout change can affect routing.
-- **Launcher control.** The helper uses the installed Switchblade command line to check state, open Coffee’s controls and report errors. Decaffeinate checks the live Keep Awake assertion before issuing a single off toggle. An automatic timer expiry leaves a separate Keep Awake request alone.
+- **Widget clicks.** On a widget activation, the helper samples the pointer and elapsed input-event times and checks Switchblade’s window geometry and semantic UI tree. It does not monitor keystrokes, save pointer coordinates or take screenshots. The last route and an activation count stay in memory. Virtual cursors or future layout changes may affect click routing.
+- **Launcher control.** The helper uses the installed Switchblade CLI to check state, open the controls and report errors. A stop request checks the built-in Keep Awake assertion before toggling it off. Timer expiry leaves a separate Keep Awake request alone.
 
-## Files
+Switchblade 0.1.4 uses the extension's icon as a fallback for mug symbols outside its per-widget catalog. On a state change, Coffee updates the icon and version suffix in its own manifest. With the launcher visible, Coffee creates and immediately unlinks a private empty temporary file in the existing `~/Applications` directory so Switchblade refreshes its cached icon. Without this folder, the icon can lag until the next summon. No application bundle is edited.
+
+## Optional automatic updates
+
+The updater is independent of Coffee Helper. Enabling it saves a copy of Coffee Installer, including its inactive bundled resources, and registers a separate scheduled job. In Basic mode it never registers or starts the sleep helper. Disabling automatic updates removes the job and its saved installer.
+
+The job runs briefly at login and periodically to check eligibility. It checks GitHub for a stable release at most once every 24 hours and exits. It defers while a managed session is active. Requests go to the public repository’s GitHub API and release download hosts. They contain no Coffee preferences, app lists, local keys or usage history. The updater verifies the publisher and the release before using any downloaded code. See [update checks](DEVELOPMENT.md#update-checks).
+
+## Files on your Mac
 
 | Path | Purpose |
 | --- | --- |
-| `~/.config/switchblade/extensions/coffee/` | Two paired plugin files and an ownership marker. |
-| `~/Library/Application Support/SwitchbladeCoffee/` | Helper, pairing key, port, preferences, optional schedules, menu setting and diagnostic log. |
-| `~/Library/LaunchAgents/local.switchblade.coffee.plist` | Starts the helper at login. |
+| `~/.config/switchblade/extensions/coffee/` | Basic or paired plugin files |
+| `~/Library/Application Support/SwitchbladeCoffee/` | Optional helper, port, private key, preferences, schedules and diagnostic log |
+| `~/Library/LaunchAgents/local.switchblade.coffee.plist` | Optional helper login item |
+| `~/Library/Application Support/SwitchbladeCoffeeUpdates/` | Optional updater, last-check time and temporary private staging |
+| `~/Library/LaunchAgents/local.switchblade.coffee.updates.plist` | Optional scheduled update job |
+| `~/Library/Caches/local.switchblade.coffee/` | Setup lock |
 
-**Keep the installed plugin and its key private.** The installed WebAssembly file contains the key. Exclude these paths from public dotfiles and sync. Share the original release ZIP or the source repository.
+**Do not share or sync an installed plugin.** An advanced installation embeds the local key in its WebAssembly file. Share the original public release files or source.
 
-The root widget uses the extension’s icon as a fallback because Switchblade 0.1.4 has a limited per-widget icon catalog. On a state transition, Coffee updates the icon and version suffix in its own manifest. When the launcher is visible, Coffee creates and immediately unlinks a private, empty temporary file in the existing `~/Applications` directory. This prompts Switchblade’s app watcher to refresh the cached icon. No app bundle is edited. Without that folder, the symbol can lag until the next summon.
-
-Choose **Remove…** in Coffee Installer to unload the agent and remove the paired files. The installer leaves saved schedules and power preferences in the Application Support folder. You can remove that folder after uninstalling if you no longer need the settings.
+Open Coffee Installer and choose **Remove Coffee…** to stop both jobs and uninstall the plugin. Saved schedules and power preferences remain for a reinstall. Basic’s dismissal preference lives in Switchblade’s plugin store.

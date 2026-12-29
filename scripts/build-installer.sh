@@ -12,12 +12,12 @@ case "$variant" in
     identity="$COFFEE_SIGN_IDENTITY"; clock="--timestamp";;
   *) echo "Usage: bash scripts/build-installer.sh [preview|release]" >&2; exit 2;;
 esac
-test -f plugin/plugin.wasm || { echo 'Build the WebAssembly plugin with bash build.sh first.' >&2; exit 1; }
+test -f basic/plugin.wasm && test -f plugin/plugin.wasm || { echo 'Build the WebAssembly plugin with bash build.sh first.' >&2; exit 1; }
 python3 -B -c 'import install; install.template()'
 version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw Installer/Info.plist)
 grep -Fq "version = \"$version+off\"" plugin/switchblade.toml
-grep -Fq "/download/v$version/Coffee-Installer-macOS.zip" setup/switchblade.toml
-/Applications/Switchblade.app/Contents/MacOS/switchblade ext validate "$root/setup"
+grep -Fq "version = \"$version\"" basic/switchblade.toml
+/Applications/Switchblade.app/Contents/MacOS/switchblade ext validate "$root/basic"
 /Applications/Switchblade.app/Contents/MacOS/switchblade ext validate "$root/plugin"
 build="$(mktemp -d "${TMPDIR:-/private/tmp}/coffee-installer.XXXXXXXX")"
 trap 'rm -rf "$build"' EXIT
@@ -25,9 +25,10 @@ app="$build/Coffee Installer.app"
 contents="$app/Contents"
 resources="$contents/Resources"
 helper="$contents/Helpers/CoffeeHelper"
-mkdir -p "$contents/MacOS" "$contents/Helpers" "$resources/plugin" "$resources/Licenses"
+mkdir -p "$resources/basic" "$contents/MacOS" "$contents/Helpers" "$resources/plugin" "$resources/Licenses"
 export COPYFILE_DISABLE=1
 cp -X Installer/Info.plist "$contents/"
+cp -X basic/plugin.wasm basic/switchblade.toml "$resources/basic/"
 cp -X plugin/plugin.wasm plugin/switchblade.toml "$resources/plugin/"
 cp -X LICENSE ANOMALY-LICENSE.txt UNICODE-LICENSE.txt THIRD_PARTY.md "$resources/Licenses/"
 cp -X PRIVACY.md "$resources/"
@@ -57,4 +58,9 @@ fi
 /usr/bin/ditto -c -k --norsrc --keepParent "$app" "$build/$zipname"
 mv "$build/$zipname" "$target/$zipname"
 (cd "$target" && /usr/bin/shasum -a 256 "$zipname" > "$zipname.sha256")
+if [[ "$variant" == preview ]]; then
+    mkdir -p "$target/coffee"
+    cp basic/switchblade.toml basic/plugin.wasm "$target/coffee/"
+    (cd "$target" && /usr/bin/shasum -a 256 "$zipname" coffee/switchblade.toml coffee/plugin.wasm > SHA256SUMS)
+fi
 echo "Built $target/$zipname"

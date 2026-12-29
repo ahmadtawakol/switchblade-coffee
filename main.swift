@@ -5,7 +5,7 @@ import Darwin
 // A narrow bridge for the sandboxed Switchblade widget. Only the local, per-user
 // plugin knows the installation key. Never interpret input as a shell command.
 private let reads: Set<String> = ["status", "apps", "schedules", "blockers", "settings"]
-private let writes: Set<String> = ["start","stop","toggle","widget","for","until","while","schedule",
+private let writes: Set<String> = ["reserve-update","start","stop","toggle","widget","for","until","while","schedule",
                                    "pause","resume","delete","options","limit","adapter","ignore-ac","menu-on","menu-off"]
 let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
 let key = try String(contentsOf: directory.appendingPathComponent("local.key"), encoding:.utf8)
@@ -39,6 +39,9 @@ let mug = CoffeeMug(directory: FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent(".config/switchblade/extensions/coffee", isDirectory:true),
     didChange: Switchblade.refreshVisibleCatalog)
 let watch = StatusWatch()
+private var reservedUntil: TimeInterval = 0
+private var reserved: Bool { ProcessInfo.processInfo.systemUptime < reservedUntil }
+private var lastReply: [String:String] = [:]
 let menu = CoffeeMenu(action: handle)
 // Acknowledgement is supplied by a newly spawned card, never inferred
 // from the on-disk manifest. This state stays in the helper's memory.
@@ -57,7 +60,7 @@ var keepAwakeCheck: Timer?
     let end = Date().addingTimeInterval(60)
     let timer = Timer(timeInterval: 1, repeats: true) { current in
         guard Date() < end else { current.invalidate(); return }
-        if watch.watching && CoffeeEngine.switchbladeKeepAwake() != lastKeepAwake {
+        if !reserved && watch.watching && CoffeeEngine.switchbladeKeepAwake() != lastKeepAwake {
             display(engine.handle("status", ""))
         }
     }
@@ -67,6 +70,7 @@ var keepAwakeCheck: Timer?
 }
 
 @Sendable func display(_ response: [String:String]) {
+    lastReply = response
     lastKeepAwake = response["keepAwake"] ?? "unknown"
     mug.update(CoffeeMug.active(title:response["title"] ?? ""))
     watch.publish(response)
@@ -77,8 +81,19 @@ var keepAwakeCheck: Timer?
 
 @Sendable func handle(_ op: String, _ arg: String) -> [String:String] {
     precondition(Thread.isMainThread)
+    if reserved {
+        var paused = lastReply
+        if !reads.contains(op) && op != "reserve-update" { paused["error"] = "Coffee is updating. Try again shortly." }
+        return paused
+    }
     var result: [String:String]
-    if op == "menu-on" || op == "menu-off" {
+    if op == "reserve-update" {
+        result = engine.handle("status", "")
+        if result["managed"] == "off" {
+            reservedUntil = ProcessInfo.processInfo.systemUptime + 12
+            result["reserved"] = "yes"
+        }
+    } else if op == "menu-on" || op == "menu-off" {
         result = engine.handle("status", "")
         do {
             if op == "menu-on" { try Data().write(to: menuURL, options:.atomic) }
@@ -91,6 +106,7 @@ var keepAwakeCheck: Timer?
             result["rows"] = engine.handle("schedules", "")["rows"] ?? ""
         }
     }
+    result["version"] = "1.6.0"
     result["menu"] = menuEnabled ? "on" : "off"
     display(result)
     return result
@@ -225,6 +241,7 @@ engine.tick()
 display(engine.handle("status", ""))
 var ticks = 0
 let timer = Timer(timeInterval:5, repeats:true) { _ in
+    guard !reserved else { return }
     engine.tick()
     ticks += 1
     if watch.watching || (menuEnabled && ticks % 3 == 0) {
@@ -240,6 +257,7 @@ let timer = Timer(timeInterval:5, repeats:true) { _ in
 timer.tolerance = 0.5
 RunLoop.main.add(timer, forMode:.common)
 let wake = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification, object:nil, queue:.main) { _ in
+    guard !reserved else { return }
     engine.tick()
     display(engine.handle("status", ""))
 }

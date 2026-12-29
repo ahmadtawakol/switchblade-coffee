@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 python3 -O tests/test_install.py
-node --test tests/plugin/test.mjs
+node --test tests/plugin/test.mjs basic/tests/test.mjs
 
 temp_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/coffee-tests.XXXXXXXX")"
 trap 'rm -rf "$temp_dir"' EXIT

@@ -1,0 +1,30 @@
+# Coffee for Switchblade | Basic | v1
+schema = 2
+abi = 1
+slug = "coffee"
+title = "Coffee"
+version = "1.6.0"
+icon = "mug"
+tint = "amber"
+wasm = "plugin.wasm"
+
+[capabilities]
+open = ["switchblade://", "https://"]
+store = true
+
+[[widgets]]
+name = "status"
+title = "Coffee"
+refresh_s = 300
+
+[[commands]]
+name = "status"
+title = "Coffee"
+mode = "view"
+keywords = ["caffeinate", "keep awake", "coffee settings", "helper", "updates"]
+
+[[commands]]
+name = "toggle"
+title = "Toggle Caffeinate"
+mode = "no-view"
+keywords = ["coffee toggle", "prevent sleep", "keep awake"]

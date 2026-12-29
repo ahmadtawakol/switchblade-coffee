@@ -17,3 +17,5 @@ menu-enabled
 !Installer/Info.plist
 *.icns
 *.iconset/
+
+/basic/plugin.wasm

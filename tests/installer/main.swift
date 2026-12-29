@@ -30,6 +30,17 @@ final class TestAgent: CoffeeAgent, @unchecked Sendable {
     }
 }
 
+// Never register or execute a scheduled job. The test drives UpdateRunner
+// explicitly with a simulated clock and a local release fixture.
+final class TestUpdater: CoffeeAgent, @unchecked Sendable {
+    var active = false
+    var starts = 0
+    var stops = 0
+    func loaded() -> Bool { active }
+    func start() { precondition(!active); active = true; starts += 1 }
+    func stop() { precondition(active); active = false; stops += 1 }
+}
+
 func requireFailure(_ test: () throws -> Void) {
     do { try test(); fatalError("Unexpected success") } catch { }
 }
@@ -44,7 +55,7 @@ func runTest() throws {
         try? fm.removeItem(at: home)
     }
     let contents = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Contents")
-    let version = "1.5.1"
+    let version = "1.6.0"
     let sb = URL(fileURLWithPath: "/Applications/Switchblade.app/Contents/MacOS/switchblade")
     let setup = try CoffeeInstaller(home:home, contents:contents, version:version, switchblade:sb, agent:agent)
     let plugin = setup.target.appendingPathComponent("plugin.wasm")
@@ -122,8 +133,210 @@ func runTest() throws {
     try setup.remove()
     print("Conflict checks, upgrade, rollback and removal with preserved preferences passed.")
 }
+
+func runPlanTest() throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("Coffee Plan " + UUID().uuidString)
+    try fm.createDirectory(at:home, withIntermediateDirectories:false, attributes:[.posixPermissions:0o700])
+    let helper = TestAgent(home)
+    let updates = TestUpdater()
+    defer {
+        try? helper.stop()
+        try? fm.removeItem(at:home)
+    }
+    let app = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
+    let basic = app.appendingPathComponent("Contents/Resources/basic")
+    let target = home.appendingPathComponent(".config/switchblade/extensions/coffee")
+    let manifest = target.appendingPathComponent("switchblade.toml")
+    let wasm = target.appendingPathComponent("plugin.wasm")
+    let basicWasm = try Data(contentsOf:basic.appendingPathComponent("plugin.wasm"))
+    let basicConfig = try Data(contentsOf:basic.appendingPathComponent("switchblade.toml"))
+    // Simulate the first launch after Switchblade's normal GitHub installation.
+    try fm.createDirectory(at:target.deletingLastPathComponent(), withIntermediateDirectories:true)
+    try fm.copyItem(at:basic, to:target)
+    func readPlan() throws -> SetupPlan {
+        try SetupPlan(home:home, app:app, agent:helper, updates:updates)
+    }
+    let plan = try readPlan()
+    let store = plan.updater
+    let saved = plan.core.folder.appendingPathComponent("schedule.json")
+    let prefs = Data(#"{"flags":"di","days":{"Mon":{"from":540,"to":600,"paused":true}}}"#.utf8)
+    let oldVersion = "1.5.1"
+    let latest = try ReleaseFeed.Version(plan.version)
+    let older = try ReleaseFeed.Version(oldVersion)
+    precondition(latest > older)
+
+    func verify(helper enabled: Bool, updates automatic: Bool) throws {
+        let reopened = try readPlan()
+        precondition(reopened.basicInstalled == !enabled && reopened.helperInstalled == enabled)
+        precondition(reopened.updatesEnabled == automatic && updates.active == automatic)
+        precondition((helper.process?.isRunning == true) == enabled)
+        let config = try String(contentsOf:manifest, encoding:.utf8)
+        let binary = try Data(contentsOf:wasm)
+        if enabled {
+            precondition(config.contains("version = \"\(plan.version)+") && binary != basicWasm)
+            let pair = try LocalPair(
+                port:String(contentsOf:plan.core.folder.appendingPathComponent("port"), encoding:.utf8),
+                key:String(contentsOf:plan.core.folder.appendingPathComponent("local.key"), encoding:.utf8))
+            let health = try pair.health()
+            precondition(health.version == plan.version && health.managed == "off")
+            precondition(binary.range(of:Data(pair.key.utf8)) != nil)
+        } else {
+            precondition(binary == basicWasm && Data(config.utf8) == basicConfig)
+            precondition(!fm.fileExists(atPath:plan.core.plist.path))
+            precondition(!fm.fileExists(atPath:plan.core.folder.appendingPathComponent("local.key").path))
+        }
+        if automatic {
+            let plist = try PropertyListSerialization.propertyList(from:Data(contentsOf:store.plist), format:nil) as! [String:Any]
+            precondition(plist["Label"] as? String == UpdateStore.label)
+            precondition(plist["ProgramArguments"] as? [String] == [
+                store.app.appendingPathComponent("Contents/MacOS/CoffeeInstaller").path, "--check-for-updates"
+            ])
+            precondition(plist["KeepAlive"] as? Bool != true)
+            let build = try ReleaseFeed.Build(app:store.app)
+            precondition(build.version == latest)
+            let files = try fm.contentsOfDirectory(atPath:store.directory.path)
+            precondition(!files.contains { $0.hasPrefix(".download-") || $0.hasPrefix(".staged-") })
+        } else {
+            precondition(!fm.fileExists(atPath:store.plist.path) && !fm.fileExists(atPath:store.app.path))
+        }
+    }
+
+    var fetches = 0
+    var day = Date(timeIntervalSince1970:1_800_000_000)
+    func check(_ now: Date, candidate: Bool = false) throws {
+        try plan.withLock {
+            try UpdateRunner.check(plan, now:now) { current, staging in
+                fetches += 1
+                precondition(current == store.app)
+                guard candidate else { return nil }
+                // Feed verification is tested separately. Copy a pristine candidate
+                // into the actual private staging directory as a verified download.
+                let copy = staging.appendingPathComponent(app.lastPathComponent, isDirectory:true)
+                try fm.copyItem(at:app, to:copy)
+                return copy
+            }
+        }
+    }
+
+    // Make only the test home's installed manifest and updater report a prior
+    // version. The signed candidate and the test's input archive stay untouched.
+    func simulatePreviousRelease() throws {
+        let config = try String(contentsOf:manifest, encoding:.utf8)
+        let old = config.replacingOccurrences(of:"version = \"\(plan.version)", with:"version = \"\(oldVersion)")
+        precondition(old != config)
+        try old.write(to:manifest, atomically:true, encoding:.utf8)
+        let info = store.app.appendingPathComponent("Contents/Info.plist")
+        var settings = try PropertyListSerialization.propertyList(from:Data(contentsOf:info),format:nil) as! [String:Any]
+        settings["CFBundleShortVersionString"] = oldVersion
+        settings["CFBundleVersion"] = "1"
+        try PropertyListSerialization.data(fromPropertyList:settings, format:.xml, options:0).write(to:info,options:.atomic)
+        let build = try ReleaseFeed.Build(app:store.app)
+        precondition(build.version == older)
+    }
+
+    try verify(helper:false, updates:false)
+    try check(day)
+    precondition(fetches == 0 && helper.starts == 0 && updates.starts == 0)
+    try plan.apply(helper:false, updates:true)
+    try verify(helper:false, updates:true)
+    try simulatePreviousRelease()
+    try check(day, candidate:true)
+    try verify(helper:false, updates:true)
+    precondition(fetches == 1 && helper.starts == 0 && updates.starts == 1 && updates.stops == 0)
+    try check(day.addingTimeInterval(3_600))
+    try check(day.addingTimeInterval(86_399))
+    precondition(fetches == 1)
+    day = day.addingTimeInterval(86_400)
+    try check(day)
+    precondition(fetches == 2)
+    try plan.apply(helper:false, updates:false)
+    try verify(helper:false, updates:false)
+    day = day.addingTimeInterval(86_400)
+    try check(day, candidate:true)
+    precondition(fetches == 2 && updates.stops == 1)
+    print("GitHub Basic, independent updates, staged Basic upgrade, daily gate and opt-out passed.")
+
+    try plan.apply(helper:true, updates:false)
+    try verify(helper:true, updates:false)
+    try prefs.write(to:saved)
+    try plan.apply(helper:true, updates:true)
+    try verify(helper:true, updates:true)
+    let baseline = try Data(contentsOf:wasm)
+    let starts = helper.starts
+    // An active session skips the check before any network request or stop.
+    let key = try String(contentsOf:plan.core.folder.appendingPathComponent("local.key"), encoding:.utf8)
+    let port = try String(contentsOf:plan.core.folder.appendingPathComponent("port"), encoding:.utf8)
+    var request = URLRequest(url:URL(string:"http://127.0.0.1:\(port)/for")!)
+    request.httpMethod = "POST"
+    request.httpBody = Data("2s".utf8)
+    request.setValue(key,forHTTPHeaderField:"X-Coffee-Key")
+    let finished = DispatchSemaphore(value:0)
+    let session = URLSession(configuration:.ephemeral)
+    session.dataTask(with:request) { _, response, error in
+        precondition(error == nil && (response as? HTTPURLResponse)?.statusCode == 200)
+        finished.signal()
+    }.resume()
+    precondition(finished.wait(timeout:.now() + 3) == .success)
+    session.finishTasksAndInvalidate()
+    let livePair = try LocalPair(port:port,key:key)
+    let active = try livePair.managed()
+    precondition(active)
+    requireFailure { try check(day.addingTimeInterval(86_400),candidate:true) }
+    requireFailure { try livePair.reserveIdle() }
+    precondition(fetches == 2 && starts == helper.starts)
+    Thread.sleep(forTimeInterval:2.1)
+    print("Active session deferred update without contacting the feed.")
+    try simulatePreviousRelease()
+    day = day.addingTimeInterval(86_400)
+    try check(day, candidate:true)
+    try verify(helper:true, updates:true)
+    let paired = try Data(contentsOf:wasm)
+    precondition(fetches == 3 && helper.starts == starts + 1 && paired == baseline)
+    precondition(updates.starts == 2 && updates.stops == 1)
+    // A same-version download must not restart the helper.
+    day = day.addingTimeInterval(86_400)
+    try check(day, candidate:true)
+    precondition(fetches == 4 && helper.starts == starts + 1)
+
+    try simulatePreviousRelease()
+    let previous = try Data(contentsOf:manifest)
+    helper.failNext = true
+    day = day.addingTimeInterval(86_400)
+    requireFailure { try check(day, candidate:true) }
+    let restored = try ReleaseFeed.Build(app:store.app)
+    let restoredConfig = try Data(contentsOf:manifest)
+    let restoredWasm = try Data(contentsOf:wasm)
+    let restoredService = try plan.core.verifyIdle()
+    precondition(restored.version == older && restoredConfig == previous && restoredWasm == baseline)
+    precondition(restoredService && helper.starts == starts + 2 && updates.active && plan.updatesEnabled)
+    try check(day.addingTimeInterval(3_600), candidate:true)
+    precondition(fetches == 5)
+    day = day.addingTimeInterval(86_400)
+    try check(day, candidate:true)
+    try verify(helper:true, updates:true)
+    precondition(fetches == 6)
+    print("Staged helper upgrade, paired files, same-version skip, rollback and next-day recovery passed.")
+
+    try plan.apply(helper:false, updates:true)
+    try verify(helper:false, updates:true)
+    let retained = try Data(contentsOf:saved)
+    precondition(retained == prefs && helper.process == nil)
+    try fm.removeItem(at:target)
+    try check(day.addingTimeInterval(86_400),candidate:true)
+    precondition(fetches == 6 && !fm.fileExists(atPath:target.path))
+    try plan.removeAll()
+    let removed = try readPlan()
+    precondition(!removed.core.installed && !removed.updatesEnabled && !updates.active && !fm.fileExists(atPath:target.path))
+    let kept = try Data(contentsOf:saved)
+    precondition(kept == prefs && !fm.fileExists(atPath:store.directory.path))
+    try check(day.addingTimeInterval(86_400))
+    precondition(fetches == 6)
+    print("Helper opt-out retained updates, Basic transition, removal and schedule preservation passed.")
+}
 do {
     try runTest()
+    try runPlanTest()
 } catch {
     print("Installer test failed:",error.localizedDescription)
     exit(1)

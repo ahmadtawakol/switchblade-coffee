@@ -14,17 +14,19 @@ for code in "$app" "$app/Contents/Helpers/CoffeeHelper"; do
     grep -q '^Timestamp=' <<<"$sig"
 done
 version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-grep -Fq "/download/v$version/Coffee-Installer-macOS.zip" setup/switchblade.toml
-/Applications/Switchblade.app/Contents/MacOS/switchblade ext validate "$PWD/setup"
+basic="$app/Contents/Resources/basic"
+grep -Fq "version = \"$version\"" "$basic/switchblade.toml"
+/Applications/Switchblade.app/Contents/MacOS/switchblade ext validate "$basic"
 /usr/bin/xcrun stapler staple "$app"
 /usr/bin/xcrun stapler validate "$app"
 /usr/bin/codesign --verify --strict --deep "$app"
 /usr/sbin/spctl --assess --type execute --verbose=2 "$app"
 name=Coffee-Installer-macOS.zip
-/usr/bin/ditto -c -k --keepParent "$app" "$temp/$name"
+/usr/bin/ditto -c -k --norsrc --keepParent "$app" "$temp/$name"
 bash scripts/test-installer.sh "$temp/$name"
+bash scripts/test-feed.sh "$temp/$name" release
 mkdir -p dist/public
 mv "$temp/$name" "dist/public/$name"
-cp setup/switchblade.toml dist/public/
-(cd dist/public && /usr/bin/shasum -a 256 "$name" switchblade.toml > SHA256SUMS)
+cp "$basic/switchblade.toml" "$basic/plugin.wasm" dist/public/
+(cd dist/public && /usr/bin/shasum -a 256 "$name" switchblade.toml plugin.wasm > SHA256SUMS)
 echo "Release assets verified in dist/public. Nothing was published."

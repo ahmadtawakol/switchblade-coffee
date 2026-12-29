@@ -1,0 +1,163 @@
+/// Coffee Basic relies on Switchblade's own Keep Awake command. Opening its
+/// deep link gives us no state reading, so the card never guesses on or off.
+namespace coffee
+
+priv const TOGGLE_URL: str = "switchblade://command/keep_awake"
+priv const INSTALLER_URL: str = "https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip"
+priv const DISMISSED: str = "basic.helper.dismissed"
+
+pub struct State {
+    pub page: str = "inactive"
+    pub dismissed: bool = false
+    pub from_settings: bool = false
+    pub sent: bool = false
+    pub error: str = ""
+    pub raw_query: str = ""
+    pub prefix: str = ""
+    pub query: str = ""
+}
+
+priv fn navigate(mut s: State, page: str) {
+    s.page = page.clone()
+    s.sent = false
+    s.error = ""
+    // The host keeps the search field when a selection opens a new page.
+    s.prefix = s.raw_query.clone()
+    s.query = ""
+}
+
+priv fn back(mut s: State) {
+    if s.page == "settings" { navigate(mut s, "home") }
+    else if s.page == "helper" || s.page == "updates" {
+        let parent = if s.from_settings { "settings" } else { "home" }
+        navigate(mut s, parent)
+    }
+}
+
+priv fn act(mut s: State, id: str, item: str) needs { plugin.Shell, plugin.Store } {
+    let home = s.page == "home"
+    let settings = s.page == "settings"
+    if s.page == "helper" || s.page == "updates" {
+        // Detail actions are view-level. A list action cannot start a download.
+        if !item.is_empty() { return }
+        if id == "back" { back(mut s) }
+        else if id == "download" && !s.sent {
+            match try plugin.Shell.open(INSTALLER_URL) {
+                .Ok(_) => { s.sent = true; s.error = "" }
+                .Err(_) => s.error = "Couldn’t open the download. Press Return to try again."
+            }
+        }
+        return
+    }
+    if id != item || (!home && !settings) { return }
+    if id == "notice" { s.error = "" }
+    else if home && id == "toggle" {
+        match try plugin.Shell.open(TOGGLE_URL) {
+            .Ok(_) => s.error = ""
+            .Err(_) => s.error = "Couldn’t open Keep Awake"
+        }
+    } else if home && id == "settings" { navigate(mut s, "settings") }
+    else if home && id == "dismiss" && !s.dismissed {
+        match try plugin.Store.set_text(DISMISSED, "yes") {
+            .Ok(_) => {
+                s.dismissed = true
+                navigate(mut s, "home")
+            }
+            .Err(_) => s.error = "Couldn’t save your choice"
+        }
+    } else if (id == "helper" && (settings || !s.dismissed)) || (id == "updates" && settings) {
+        s.from_settings = settings
+        navigate(mut s, id)
+    }
+}
+
+pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Shell, plugin.Store } {
+    match ev {
+        .Launch { trigger, .. } => {
+            if s.page != "inactive" { return }
+            s.page = "silent"
+            match trigger {
+                .Widget { .. } => s.page = "widget"
+                .Command { name, arg } if name == "toggle" && arg.is_empty() => {
+                    let _ = try plugin.Shell.open(TOGGLE_URL)
+                }
+                .Command { name, arg } if name == "status" => {
+                    s.page = "home"
+                    match try plugin.Store.get_text(DISMISSED) {
+                        .Ok(.Some(value)) => s.dismissed = value == "yes"
+                        .Err(_) => s.error = "Couldn’t read your setup preference"
+                        _ => ()
+                    }
+                    if arg == "widget-setup" { navigate(mut s, "helper") }
+                }
+                _ => ()
+            }
+        }
+        .Action { id, item_id } => act(mut s, id, item_id)
+        .Back => back(mut s)
+        .Query { text, composing } => if !composing {
+            s.raw_query = text.clone()
+            if !text.starts_with(s.prefix) { s.prefix = "" }
+            s.query = std.text.lower(std.text.trim(text[s.prefix.len()..text.len()]))
+        }
+        _ => ()
+    }
+}
+
+priv fn row(id: str, title: str, note: str, icon: str, action: str) -> plugin.ListItem {
+    plugin.item(id, title, subtitle: note.clone(), icon: icon.clone(), tint: "amber",
+        actions: [plugin.action(id, action, icon: icon.clone())])
+}
+
+priv fn controls(s: State) -> plugin.View {
+    let settings = s.page == "settings"
+    let items: Vec<plugin.ListItem> = []
+    if !settings {
+        items.push(row("toggle", "Toggle Caffeinate", "Turn Switchblade’s Keep Awake on or off", "mug", "Toggle Keep Awake"))
+    }
+    if settings || !s.dismissed {
+        items.push(row("helper", "Install Optional Helper…", "Add timers, schedules, live status and a menu bar icon", "arrow.down.circle", "Review Setup"))
+    }
+    if settings {
+        items.push(row("updates", "Automatic Updates…", "Choose periodic update checks with or without the helper", "arrow.clockwise", "Review Options"))
+    } else {
+        if !s.dismissed {
+            items.push(row("dismiss", "Continue Without Helper", "Keep the basic toggle and hide this offer", "checkmark.circle", "Continue"))
+        }
+        items.push(row("settings", "Coffee Settings", "Optional helper and automatic updates", "gearshape", "Open Settings"))
+    }
+    let shown: Vec<plugin.ListItem> = []
+    for item in items {
+        let text = std.text.lower("${item.title} ${item.subtitle}")
+        if s.query.is_empty() || text.contains(s.query) { shown.push(item.clone()) }
+    }
+    if !s.error.is_empty() {
+        shown.push(row("notice", s.error, "Press Return to dismiss", "exclamationmark.triangle", "Dismiss"))
+    }
+    return plugin.list(items: move shown, filter: .Plugin, can_go_back: settings,
+        placeholder: if settings { "Coffee Settings" } else { "Coffee" })
+}
+
+priv fn setup(s: State) -> plugin.View {
+    let updates = s.page == "updates"
+    let title = if updates { "Automatic Updates" } else { "Install Optional Helper" }
+    let intro = if updates {
+        "The optional updater checks GitHub once a day and installs signed updates when Coffee is idle. You can enable updates without the Coffee helper."
+    } else {
+        "Add timed sessions, weekly schedules, live status and a menu bar icon. The helper runs in the background and starts at login. You can keep using the basic toggle without it."
+    }
+    let step = if updates { "Select Automatic Updates and confirm your choice." } else { "Select Coffee Helper and confirm installation." }
+    let purpose = if s.sent { "Check your browser’s downloads." } else { "Press Return to download the prebuilt macOS installer from GitHub." }
+    let note = if s.error.is_empty() { purpose } else { s.error.clone() }
+    let body = "$intro\n\n# Setup\n$note\n\nOpen the ZIP, then open Coffee Installer. $step\n\nPress Esc to go back."
+    let action = if s.sent { plugin.action("back", "Back", icon: "chevron.left") }
+        else { plugin.action("download", "Download Installer", icon: "arrow.down.circle") }
+    plugin.detail(body, title: title, can_go_back: true, actions: [action])
+}
+
+pub fn draw(s: State) -> plugin.View {
+    if s.page == "widget" { return plugin.widget("Install helper to enable widget", icon: "mug", command: "status", arg: "widget-setup") }
+    if s.page == "home" || s.page == "settings" { return controls(s) }
+    if s.page == "helper" || s.page == "updates" { return setup(s) }
+    plugin.View.None
+}

@@ -77,7 +77,8 @@ priv fn settings(s: State) -> plugin.View {
         link("ignore-ac", "Ignore Cutoff on AC", if s.ignore_ac { "On" } else { "Off" }, "power", if s.ignore_ac { "Turn Off" } else { "Turn On" }),
         link("adapter", "Caffeinate When Plugged In", if s.adapter { "On" } else { "Off" }, "bolt.fill", if s.adapter { "Turn Off" } else { "Turn On" }),
     ]
-    plugin.list(sections: [plugin.section("Keep awake during sessions", filtered(s, modes)), plugin.section("Menu bar", filtered(s, [bar])), plugin.section("Power", filtered(s, battery))],
+    let manage = link("manage", "Helper and Automatic Updates…", "Download Coffee Installer to change your choices", "arrow.down.circle", "Download Installer")
+    plugin.list(sections: [plugin.section("Keep awake during sessions", filtered(s, modes)), plugin.section("Coffee", filtered(s, [bar, manage])), plugin.section("Power", filtered(s, battery))],
         placeholder: "Coffee settings", filter: .Plugin, can_go_back: true, loading: s.pending is .Some, error: s.error.clone())
 }
 
@@ -108,6 +109,12 @@ priv fn collection(s: State) -> plugin.View {
 }
 
 priv fn panel(s: State) -> plugin.View {
+    if s.offline {
+        let retry = link("status", if s.error.is_empty() { "Checking Coffee…" } else { s.error.clone() }, "Retry", "arrow.clockwise", "Refresh")
+        let toggle = link("basic", "Toggle Caffeinate", "Use Keep Awake", "power", "Toggle")
+        let manage = link("manage", "Install Optional Helper…", "Download Coffee Installer", "arrow.down.circle", "Download Installer")
+        return plugin.list(items: [retry, toggle, manage], placeholder: "Coffee", loading: s.pending is .Some)
+    }
     if s.page == "limit" {
         return plugin.form([text_field("time", "Battery cutoff", "5, 10, …, 95 or off")],
             title: "Stop Coffee below this battery level", submit_label: "Save", can_go_back: true, error: s.error.clone(), loading: s.pending is .Some)

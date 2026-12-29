@@ -35,7 +35,7 @@ test('Widget HTTP error, malformed response and unavailable helper',()=>{
   for(const mode of ['http','json','offline']) {
     const c=launch('status','widget');
     const v=mode==='http'?c.respond('',403):mode==='json'?c.respond('{'):c.send({t:'hdone',i:1,err:{k:'network'}});
-    assert.equal(v.ti,'Coffee Offline');activation(v);assert.equal(c.http.length,1);
+    assert.equal(v.ti,'Install helper to enable widget');activation(v);assert.equal(c.http.length,1);
   }
 });
 for (const [op,val,label] of [['for','1h 30m','Duration'],['until','17:30','Local time']]) {
@@ -109,7 +109,7 @@ test('Status requests are idempotent, start and stop explicit, external state di
 });
 test('Ordinary Toggle is a one-shot no-view command with no widget argument',()=>{
   const manifest=readFileSync(new URL('../../plugin/switchblade.toml',import.meta.url),'utf8');
-  assert.match(manifest,/^version = "1\.5\.1\+off"$/m);
+  assert.match(manifest,/^version = "1\.6\.0\+off"$/m);
   const toggle=manifest.split('[[commands]]').find(entry=>/^name = "toggle"$/m.test(entry));
   assert.match(toggle,/^mode = "no-view"$/m);
   const c=launch('toggle');
@@ -265,16 +265,29 @@ test('Mug is outlined when off, filled when on, and alert states keep their mean
   const unknown=c.respond({...unavailable,watch:'1.2'});
   assert.equal(unknown.ic,'questionmark.circle');activation(unknown);
   const offline=c.respond('',503);
-  assert.equal(offline.ic,'exclamationmark.triangle.fill');activation(offline);
+  assert.equal(offline.ic,'mug');assert.equal(offline.ti,'Install helper to enable widget');activation(offline);
   for(const fixture of [off,on,ext])assert.doesNotMatch(JSON.stringify(dashboard(fixture).view()),/sun\.max|moon\.zzz/);
 });
 
 test('The root widget acknowledges the icon the host loaded, independently of the requested state',()=>{
   for(const [suffix, symbol, fixture] of [['off','mug',on],['on','mug.fill',off]]){
-    const c=launch('status','widget','1.5.1+'+suffix);
+    const c=launch('status','widget','1.6.0+'+suffix);
     assert.deepEqual(c.icons,[symbol]);
     c.respond({...fixture,watch:'1.2'});
     assert.deepEqual(c.icons,[symbol]);
   }
   assert.deepEqual(launch().icons,[]);
+});
+
+test('No response hides advanced options and exposes a safe standalone toggle until recovery',()=>{
+  const c=launch('settings');
+  c.send({t:'hdone',i:1,err:{k:'network'}});
+  assert.deepEqual(c.rows().map(r=>r.i),['status','basic','manage']);
+  c.send({t:'action',i:'start',m:'start'});
+  assert.equal(c.http.length,1);
+  c.act('basic');assert.deepEqual(c.opened,['switchblade://command/keep_awake']);
+  c.act('status');request(c,'GET','status');
+  c.respond(off);assert(c.item('for'));
+  c.act('settings');c.respond(off);c.act('manage');
+  assert.equal(c.opened.at(-1),'https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip');
 });

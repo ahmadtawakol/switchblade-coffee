@@ -14,6 +14,7 @@ protocol CoffeeAgent: Sendable {
 
 struct LoginAgent: CoffeeAgent {
     let plist: URL
+    var jobLabel = CoffeeInstaller.label
     private var domain: String { "gui/\(getuid())" }
 
     private func run(_ args: [String]) throws -> Int32 {
@@ -28,7 +29,7 @@ struct LoginAgent: CoffeeAgent {
     }
 
     func loaded() throws -> Bool {
-        let code = try run(["print", domain + "/" + CoffeeInstaller.label])
+        let code = try run(["print", domain + "/" + jobLabel])
         switch code {
         case 0: return true
         case 113: return false
@@ -66,9 +67,30 @@ struct CoffeeInstaller: Sendable {
     let service: any CoffeeAgent
     private var fm: FileManager { .default }
     var helper: URL { folder.appendingPathComponent("CoffeeHelper") }
+    static let basicHeader = "# Coffee for Switchblade | Basic | v1"
+    var helperInstalled: Bool {
+        fm.fileExists(atPath:helper.path) && fm.fileExists(atPath:plist.path)
+    }
+    var basicInstalled: Bool { Self.isBasic(target) }
     var installed: Bool {
-        fm.fileExists(atPath: helper.path) || fm.fileExists(atPath: plist.path)
+        basicInstalled || fm.fileExists(atPath: helper.path) || fm.fileExists(atPath: plist.path)
             || fm.fileExists(atPath: target.appendingPathComponent(Self.marker).path)
+    }
+
+    // Switchblade's GitHub installer creates just these two files. Never
+    // replace a different plugin merely because it picked the same slug.
+    static func isBasic(_ dir: URL) -> Bool {
+        let fm = FileManager.default
+        let config = dir.appendingPathComponent("switchblade.toml")
+        let wasm = dir.appendingPathComponent("plugin.wasm")
+        guard let names = try? fm.contentsOfDirectory(atPath:dir.path),
+              Set(names).isSubset(of:["switchblade.toml", "plugin.wasm", ".DS_Store", Self.marker]),
+              [dir,config,wasm].allSatisfy({ (try? $0.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) == false }),
+              let size = try? config.resourceValues(forKeys:[.fileSizeKey]).fileSize, size < 262144,
+              let source = try? String(contentsOf:config,encoding:.utf8),
+              source.hasPrefix(Self.basicHeader + "\n"), source.contains("slug = \"coffee\""),
+              source.contains("wasm = \"plugin.wasm\""), fm.fileExists(atPath:wasm.path) else { return false }
+        return true
     }
 
     init() throws {
@@ -100,7 +122,9 @@ struct CoffeeInstaller: Sendable {
                 let info = try fm.attributesOfItem(atPath: dir.path)
                 guard info[.type] as? FileAttributeType == .typeDirectory,
                       (info[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
-                      (try? Data(contentsOf: marker)) == Data(Self.label.utf8) else { throw conflict(dir) }
+                      (try? Data(contentsOf: marker)) == Data(Self.label.utf8)
+                      || (dir == target && !fm.fileExists(atPath:marker.path) && basicInstalled)
+                else { throw conflict(dir) }
                 let reserved: Set<String> = [Self.marker, "plugin.wasm", "switchblade.toml", "CoffeeHelper",
                                              "local.key", "port", "menu-enabled", "helper.log", "schedule.json"]
                 for file in try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
@@ -139,7 +163,7 @@ struct CoffeeInstaller: Sendable {
                              key: String(contentsOf: key, encoding: .utf8))
     }
 
-    private func verifyIdle() throws -> Bool {
+    func verifyIdle() throws -> Bool {
         guard try service.loaded() else { return false }
         guard fm.fileExists(atPath: plist.path), let pair = try existingPair() else { throw conflict(plist) }
         guard let active = try? pair.managed() else {
@@ -172,13 +196,13 @@ struct CoffeeInstaller: Sendable {
         }
     }
 
-    private func prepare(_ pair: LocalPair) throws -> [Item] {
+    private func prepare(_ pair: LocalPair?) throws -> [Item] {
         guard fm.isExecutableFile(atPath: switchblade.path) else {
             throw InstallError("Move Switchblade to the Applications folder, then try again.")
         }
-        let plugin = contents.appendingPathComponent("Resources/plugin")
+        let plugin = contents.appendingPathComponent(pair == nil ? "Resources/basic" : "Resources/plugin")
         let template = contents.appendingPathComponent("Helpers/CoffeeHelper")
-        guard fm.isExecutableFile(atPath: template.path), !isLink(template) else {
+        if pair != nil && (!fm.isExecutableFile(atPath:template.path) || isLink(template)) {
             throw InstallError("This installer is missing its helper. Download a fresh copy.")
         }
         func personalize(_ input: Data, _ before: String, _ after: String) throws -> Data {
@@ -193,16 +217,27 @@ struct CoffeeInstaller: Sendable {
         }
         let slot = "COFFEE_LOCAL_KEY_" + String(repeating: "X", count: 47)
         let endpoint = "127.0.0.1:56631"
-        let origin = "127.0.0.1:" + pair.port
         let module = try Data(contentsOf: plugin.appendingPathComponent("plugin.wasm"))
         let config = try Data(contentsOf: plugin.appendingPathComponent("switchblade.toml"))
+        let expectedVersion = pair == nil ? version : version + "+off"
         guard module.starts(with: [0,97,115,109,1,0,0,0]),
               config.range(of: Data("slug = \"coffee\"".utf8)) != nil,
-              config.range(of: Data("version = \"\(version)+off\"".utf8)) != nil else {
+              config.range(of: Data("version = \"\(expectedVersion)\"".utf8)) != nil else {
             throw InstallError("The plugin version and installer don’t match.")
         }
-        let wasm = try personalize(personalize(module, slot, pair.key), endpoint, origin)
-        let manifest = try personalize(config, endpoint, origin)
+        let wasm: Data
+        let manifest: Data
+        if let pair {
+            let origin = "127.0.0.1:" + pair.port
+            wasm = try personalize(personalize(module, slot, pair.key), endpoint, origin)
+            manifest = try personalize(config, endpoint, origin)
+        } else {
+            guard Self.isBasic(plugin), config.range(of:Data(endpoint.utf8)) == nil else {
+                throw InstallError("This copy is missing the basic Coffee plugin.")
+            }
+            wasm = module
+            manifest = config
+        }
         let staging = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let bundle = staging.appendingPathComponent("coffee")
         try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -219,6 +254,12 @@ struct CoffeeInstaller: Sendable {
         validation.waitUntilExit()
         guard validation.terminationStatus == 0 else {
             throw InstallError("Switchblade didn’t accept the plugin. Check your Switchblade version.")
+        }
+        guard let pair else {
+            return [
+                Item(url: target.appendingPathComponent("plugin.wasm"), data: wasm),
+                Item(url: target.appendingPathComponent("switchblade.toml"), data: manifest)
+            ]
         }
         let settings: [String: Any] = [
             "Label":Self.label, "ProgramArguments":[helper.path],
@@ -238,40 +279,56 @@ struct CoffeeInstaller: Sendable {
         ]
     }
 
-    func check() throws { _ = try prepare(.fresh()) }
+    func check() throws { _ = try prepare(nil); _ = try prepare(.fresh()) }
 
-    private func startAndWait(_ pair: LocalPair) throws {
+    private func startAndWait(_ pair: LocalPair, restoring: Bool = false) throws {
         try service.start()
         let limit = ProcessInfo.processInfo.systemUptime + 9
         repeat {
-            if (try? pair.managed()) != nil { return }
+            if let status = try? pair.health() {
+                guard restoring || status.version == version else {
+                    throw InstallError("The helper did not start the expected version.")
+                }
+                return
+            }
             Thread.sleep(forTimeInterval: 0.15)
         } while ProcessInfo.processInfo.systemUptime < limit
         throw InstallError("Coffee didn’t respond. Check System Settings → General → Login Items & Extensions.")
     }
 
-    func install() throws {
+    func install(withHelper: Bool = true) throws {
         try protect()
         _ = try verifyIdle()
-        let pair = try existingPair() ?? LocalPair.fresh()
+        let pair: LocalPair? = withHelper ? try (existingPair() ?? LocalPair.fresh()) : nil
         let items = try prepare(pair)
         try protect()
         let running = try verifyIdle()
-        let backups = try items.map { try $0.backup() }
-        let directories = [folder, target, plist.deletingLastPathComponent()]
+        let obsolete: [URL] = withHelper ? [] : [
+            helper, plist, folder.appendingPathComponent("port"), folder.appendingPathComponent("local.key"),
+            folder.appendingPathComponent("menu-enabled"), target.appendingPathComponent(Self.marker)
+        ]
+        let changes = items + obsolete.map { Item(url:$0,data:Data()) }
+        let backups = try changes.map { try $0.backup() }
+        let directories = withHelper ? [folder, target, plist.deletingLastPathComponent()] : [target]
         let fresh = [folder, target].filter { !fm.fileExists(atPath: $0.path) }
-        if running { try service.stop() }
+        let previousPair = running ? try existingPair() : nil
+        if let previousPair {
+            // Hold off scheduled or manual starts between the idle check and bootout.
+            try previousPair.reserveIdle()
+            try service.stop()
+        }
         do {
             for directory in directories {
                 try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             }
             for item in items { try item.save() }
-            try startAndWait(pair)
+            for url in obsolete where fm.fileExists(atPath:url.path) { try fm.removeItem(at:url) }
+            if let pair { try startAndWait(pair) }
         } catch {
             let original = error
             do {
                 if try service.loaded() { try service.stop() }
-                for (item, previous) in zip(items, backups) {
+                for (item, previous) in zip(changes, backups) {
                     if let previous { try previous.save() }
                     else if fm.fileExists(atPath: item.url.path) { try fm.removeItem(at: item.url) }
                 }
@@ -280,7 +337,7 @@ struct CoffeeInstaller: Sendable {
                     if files.isEmpty { try fm.removeItem(at: dir) }
                     else { try Item(url:dir.appendingPathComponent(Self.marker), data:Data(Self.label.utf8)).save() }
                 }
-                if running { try startAndWait(pair) }
+                if let previousPair { try startAndWait(previousPair, restoring:true) }
             } catch {
                 throw InstallError("Couldn’t finish restoring Coffee. \(error.localizedDescription) Original error: \(original.localizedDescription)")
             }

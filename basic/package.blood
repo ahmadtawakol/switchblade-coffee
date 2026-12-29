@@ -1,0 +1,5 @@
+Package {
+    name: "coffee"
+    caps: []
+    deps: [Dep { name: "plugin" }]
+}

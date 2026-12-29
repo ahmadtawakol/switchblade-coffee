@@ -1,38 +1,41 @@
 # Coffee for Switchblade
 
-Coffee is a [Switchblade](https://github.com/anomalyco/switchblade) plugin that keeps your Mac awake for a download, a presentation, or as long as an app is running.
+Coffee is a [Switchblade](https://github.com/anomalyco/switchblade) plugin that keeps your Mac awake. Start with a simple toggle. Add the optional helper for timers, schedules and a live mug in the launcher.
 
-![Coffee widget illustration. An outlined mug means off. A filled mug shows an active timer.](docs/widget.svg)
+## Install from GitHub
 
-**Click the mug** to turn Coffee on or off. **Click the text** to open timers, schedules and settings. Type **Coffee** in Switchblade to open the same controls.
-
-## Install
-
-**[Download Coffee Installer for Mac](https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip)** · [All releases](https://github.com/ahmadtawakol/switchblade-coffee/releases)
-
-Requires an Apple silicon Mac running macOS 15 or later and Switchblade in Applications. Coffee was tested with Switchblade 0.1.4. You can install it without Xcode, Apple’s Command Line Tools, Python, Homebrew or Terminal.
-
-1. Unzip **Coffee-Installer-macOS.zip** and double-click **Coffee Installer**.
-2. Click **Install Coffee**. The app installs the plugin and a per-user login helper.
-3. Open Switchblade and search for **Coffee**. Clear the search to see the mug.
-
-If all three widget slots are occupied, disable an unused card in Switchblade’s **Widgets** settings. Keep Coffee Installer or download it again to update or remove Coffee.
-
-### Why a helper?
-
-The plugin draws the controls and widget. The included helper starts macOS’s `caffeinate` tool and manages timers, schedules, app-based sessions and battery limits even when the launcher is closed. The installer connects the two automatically for your account.
-
-### Optional Switchblade download shortcut
-
-If you prefer the Switchblade CLI, you can install the **Download Coffee Installer** shortcut from GitHub.
+Run this once in Terminal, then review Switchblade’s permission prompt.
 
 ```sh
 /Applications/Switchblade.app/Contents/MacOS/switchblade ext install github:ahmadtawakol/switchblade-coffee
 ```
 
-Run **Download Coffee Installer** from Switchblade, then open the downloaded installer and click **Install Coffee**. The CLI adds only a download shortcut. Switchblade’s GitHub installer cannot register a native helper. The shortcut is independent of Coffee and can be removed with `/Applications/Switchblade.app/Contents/MacOS/switchblade ext remove coffee-setup`.
+Open **Coffee** in Switchblade. Choose **Toggle Caffeinate** to use the built-in Keep Awake command immediately. **Continue Without Helper** dismisses the offer. You can change your mind in **Coffee Settings**.
 
-## Choose when your Mac can sleep
+Coffee targets Apple silicon Macs with macOS 15 or later and Switchblade in Applications. You don’t need Xcode, Apple’s Command Line Tools, Python or Homebrew.
+
+| | Basic | With Coffee Helper |
+| --- | --- | --- |
+| Toggle Keep Awake | Yes | Yes |
+| Root card | Install helper to enable widget | Live state, timer and mug button |
+| Timers, app sessions and weekly schedules | Hidden | Available |
+| Sleep blockers, menu bar and battery settings | Hidden | Available |
+| Automatic updates | Optional | Optional |
+
+## Optional setup
+
+Select **Install Optional Helper…** in Coffee or select the **Install helper to enable widget** card. This shows the setup details. Choose **Download Installer** to get the [prebuilt installer](https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip). Unzip it, open **Coffee Installer** and choose either, both or neither option.
+
+- **Coffee Helper** adds the live widget and advanced commands. It starts at login and keeps timers running when Switchblade is closed.
+- **Automatic Updates** checks GitHub once a day and installs verified releases when idle. It runs briefly and exits. It can update Basic without enabling the sleep helper.
+
+Confirm your choices, then reopen the launcher. With both switches off, no native background job is installed. macOS requires you to open the installer yourself before adding native components.
+
+## With Coffee Helper
+
+![Coffee widget illustration. An outlined mug means off. A filled mug shows an active timer.](docs/widget.svg)
+
+**Click the mug** to turn Coffee on or off. **Click the text** to open timers, schedules and settings. Type **Coffee** to open the same controls.
 
 | In Switchblade | What it does |
 | --- | --- |
@@ -52,20 +55,20 @@ A manual session takes precedence over a schedule. Stopping during a scheduled i
 
 ## Update or remove
 
-Open the latest **Coffee Installer**. Choose **Update Coffee** after ending an active Coffee session, or choose **Remove…** and confirm. Removal stops the helper, removes the login item and plugin, and preserves saved schedules and power preferences. Removing only the plugin folder leaves the helper running.
+Open **Coffee Settings** to get the installer again. With automatic updates enabled, the updater keeps your selected mode. A full update replaces the plugin and helper together and preserves your local pairing and preferences. An active session defers installation. Switching off **Coffee Helper** restores Basic and removes the advanced commands. Turning off **Automatic Updates** removes the scheduled job.
 
-## How it works
+For a manual Basic-only update, repeat the GitHub command. If you use Coffee Helper, update through Coffee Installer to keep the paired files together. Running the standard GitHub install command over an advanced installation replaces its plugin with Basic.
 
-The plugin talks to a local Swift helper over an authenticated connection to `127.0.0.1`. The helper uses macOS’s `caffeinate` tool so a timer can continue after you close Switchblade. **Coffee · External** means another process is running `caffeinate`. Coffee does not stop it.
-
-Switchblade currently sends one activation for the whole widget. On activation, Coffee compares the pointer with the mug’s position. It does not install an input monitor or store pointer coordinates. Keyboard activation normally opens the controls. The mug can take about a second to change. See [local data, permissions and compatibility](PRIVACY.md) for the details.
+For a Basic-only install with no optional jobs, run `/Applications/Switchblade.app/Contents/MacOS/switchblade ext remove coffee`. If you have enabled either option, choose **Remove Coffee…** in Coffee Installer so the jobs are removed as well. Saved schedules and power preferences survive removal.
 
 ## Troubleshooting
 
-- **Coffee Offline** — Check **System Settings → General → Login Items & Extensions**. Reopen Coffee Installer if you need to update or remove Coffee.
+- **No card** — Switchblade has three widget slots. Search for Coffee or free a slot in Widgets settings.
+- **Install helper to enable widget** — This is the setup card. Select it for instructions. If the helper was previously installed, check **System Settings → General → Login Items & Extensions** or reopen Coffee Installer to repair it.
 - **Unknown icon warning** — Switchblade 0.1.4 may warn about `mug` and `mug.fill`. Both are native macOS symbols.
-- **No widget** — Try searching for **Coffee**, make sure Coffee is enabled in Switchblade’s Extensions settings, and check the three-slot limit.
-- **The mug opens controls** — Use **Toggle Caffeinate** directly. If reporting this, include macOS and Switchblade versions and your launcher size. Please keep local keys and installed files private.
+- **Clicking the mug opens controls** — Use **Toggle Caffeinate** directly. With the helper installed, Coffee checks the pointer against the live card layout. Some virtual pointers do not move the system cursor.
+
+Read [local data and permissions](PRIVACY.md) before sharing bug reports. Never upload installed files or pairing keys.
 
 ## Development and credits
 

@@ -5,6 +5,12 @@ import SwiftUI
 struct CoffeeInstallerApp: App {
     @NSApplicationDelegateAdaptor(InstallerController.self) private var controller
 
+    init() {
+        if CommandLine.arguments.dropFirst().first == "--check-for-updates" {
+            exit(UpdateRunner.run())
+        }
+    }
+
     var body: some Scene {
         Window("Coffee Installer", id: "installer") {
             InstallerView(controller: controller)
@@ -48,6 +54,9 @@ private final class InstallerController: NSObject, NSApplicationDelegate, Observ
 
     @Published private(set) var screen: Screen = .busy(.check)
     @Published private(set) var version = ""
+    @Published var helper = false
+    @Published var updates = false
+    private(set) var hadHelper = false
     private var started = false
     private var running = false
     private var quitRequested = false
@@ -62,19 +71,30 @@ private final class InstallerController: NSObject, NSApplicationDelegate, Observ
         guard !running else { return }
         running = true
         screen = .busy(operation)
+        let choices = (helper: helper, updates: updates)
         Task {
             do {
                 let info = try await Task.detached(priority: .userInitiated) {
-                    let installer = try CoffeeInstaller()
+                    let plan = try SetupPlan()
                     switch operation {
                     case .check: break
-                    case .install, .update: try installer.install()
-                    case .remove: try installer.remove()
+                    case .install, .update:
+                        try plan.apply(helper: choices.helper, updates: choices.updates)
+                    case .remove:
+                        try plan.removeAll()
                     }
-                    return (installer.version, installer.installed)
+                    return (version: plan.version, basic: plan.basicInstalled,
+                            helper: plan.helperInstalled, updates: plan.updatesEnabled)
                 }.value
-                version = String(info.0.prefix { $0 != "+" })
-                screen = operation == .check ? .ready(installed: info.1) : .finished(operation)
+                version = String(info.version.prefix { $0 != "+" })
+                if operation == .check {
+                    hadHelper = info.helper
+                    helper = info.helper
+                    updates = info.updates
+                    screen = .ready(installed: info.basic || info.helper || info.updates)
+                } else {
+                    screen = .finished(operation)
+                }
             } catch {
                 screen = .failed(operation, error.localizedDescription)
             }
@@ -107,7 +127,7 @@ private struct InstallerView: View {
                     Text("Coffee for Switchblade")
                         .font(.system(size: 22, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    Text("Keep your Mac awake for a set time, while an app runs or on a schedule.")
+                    Text("Coffee Basic keeps your Mac awake on demand. The helper and automatic updates are optional.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -132,13 +152,13 @@ private struct InstallerView: View {
         .padding(.horizontal, 26)
         .padding(.top, 22)
         .padding(.bottom, 20)
-        .frame(width: 490)
+        .frame(width: 510)
         .fixedSize(horizontal: false, vertical: true)
         .alert("Remove Coffee?", isPresented: $confirmRemoval) {
             Button("Cancel", role: .cancel) {}
             Button("Remove Coffee", role: .destructive) { controller.run(.remove) }
         } message: {
-            Text("This stops the Coffee helper and removes the plugin and login item. Your saved schedules and power preferences will stay on this Mac.")
+            Text("This removes the plugin, Coffee Helper and automatic updates for your account. Your schedules and power preferences will stay on this Mac.")
         }
     }
 
@@ -154,18 +174,18 @@ private struct InstallerView: View {
         case .ready(let installed):
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 12) {
-                    feature("rectangle.3.group", "Switchblade widget",
-                            "Click the mug to turn Coffee on or off. Click the text for timers and settings.")
+                    option("mug", "Coffee Helper",
+                           "Adds a live widget, timers, schedules and app sessions. Starts at login for your account.",
+                           isOn: $controller.helper)
                     Divider().padding(.leading, 34)
-                    feature("clock.arrow.circlepath", "Background helper",
-                            "Starts at login for your account and keeps timers running when Switchblade is closed.")
+                    option("arrow.triangle.2.circlepath", "Automatic Updates",
+                           "Checks GitHub once a day, updates Coffee when idle, then exits. Works without Coffee Helper.",
+                           isOn: $controller.updates)
                 }
                 .padding(15)
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
-                Text(installed
-                     ? "Coffee is installed. End any active Coffee session before updating."
-                     : "Requires Apple silicon, macOS 15 or later and Switchblade in Applications.")
+                Text(installationNote(installed: installed))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -179,10 +199,14 @@ private struct InstallerView: View {
                     .font(.headline)
                     .foregroundStyle(.green)
                 if operation == .remove {
-                    Text("The plugin and login helper have been removed. Your schedules and power preferences are saved.")
+                    Text("Coffee and its background jobs have been removed. Your saved schedules and power preferences remain on this Mac.")
                 } else {
-                    Text("Open Switchblade and search for **Coffee**. Clear the search to see the mug.")
-                    Text("If all three widget slots are full, make room in Switchblade’s Widgets settings.")
+                    Text("Close and reopen the Switchblade launcher, then search for **Coffee**.")
+                    if controller.helper {
+                        Text("Clear the search to see the mug. If all three slots are full, make room in Switchblade’s Widgets settings.")
+                    }
+                    Text(controller.updates ? "Automatic updates are on. Coffee checks GitHub once a day." :
+                            controller.helper ? "Automatic updates are off." : "Coffee Basic is ready with no background jobs.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -203,7 +227,21 @@ private struct InstallerView: View {
         }
     }
 
-    private func feature(_ icon: String, _ name: String, _ detail: String) -> some View {
+    private func installationNote(installed: Bool) -> String {
+        if controller.hadHelper && !controller.helper {
+            return "Switching to Basic removes the login helper. Your schedules and preferences stay saved."
+        }
+        if controller.hadHelper {
+            return "End any active Coffee session before updating."
+        }
+        if !controller.helper && !controller.updates {
+            return "With both options off, Coffee Basic runs without background jobs."
+        }
+        return installed ? "You can change either option later in Coffee Installer."
+                         : "Requires Apple silicon, macOS 15 or later and Switchblade in Applications."
+    }
+
+    private func option(_ icon: String, _ name: String, _ detail: String, isOn: Binding<Bool>) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .medium))
@@ -214,8 +252,14 @@ private struct InstallerView: View {
                 Text(name).font(.headline)
                 Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle(name, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityLabel(name)
+                .accessibilityHint(detail)
         }
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var actions: some View {
@@ -226,13 +270,16 @@ private struct InstallerView: View {
             switch controller.screen {
             case .ready(let installed):
                 if installed {
-                    Button("Remove…", role: .destructive) { confirmRemoval = true }
+                    Button("Remove Coffee…", role: .destructive) { confirmRemoval = true }
                 }
                 Button(installed ? "Update Coffee" : "Install Coffee") {
                     controller.run(installed ? .update : .install)
                 }
                 .keyboardShortcut(.defaultAction)
             case .failed(let operation, _):
+                if operation != .check {
+                    Button("Review Options") { controller.run(.check) }
+                }
                 Button("Try Again") {
                     if operation == .remove { confirmRemoval = true }
                     else { controller.run(operation) }

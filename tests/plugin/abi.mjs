@@ -37,9 +37,9 @@ function decode(b){
   let result=get(); assert.equal(p,b.length);return result;
 }
 const wasm=new WebAssembly.Module(readFileSync(new URL('../../plugin/plugin.wasm',import.meta.url)));
-export function launch(name='status',type='cmd',version='1.5.1+off',arg=''){
+export function launch(name='status',type='cmd',version='1.6.0+off',arg=''){
   let input,reply,output,req=0,pure=false;
-  const http=[],timers=[],cancellations=[],icons=[],toasts=[];
+  const opened=[],http=[],timers=[],cancellations=[],icons=[],toasts=[];
   const mem=(p,n)=>Buffer.from(api.memory.buffer,p,n);
   const copy=(p,n,src)=>{assert.equal(src.length,n);return src.copy(mem(p,n));};
   const api=new WebAssembly.Instance(wasm,{env:{
@@ -57,6 +57,7 @@ export function launch(name='status',type='cmd',version='1.5.1+off',arg=''){
         http.push({id,method:m.m??'GET',url:m.u,body:m.b?.toString()??'',watch:headers['X-Coffee-Watch'],timeout:m.to??10000});
         reply=encode({t:'req',i:id});
       }else if(op===30){toasts.push(m.m);reply=encode({t:'ok'});}
+      else if(op===40){opened.push(m.u);reply=encode({t:'ok'});}
       else if(op===51){timers.push(m.ms);reply=encode({t:'timer',i:timers.length});}
       else if(op===2||op===52){cancellations.push([op,m.i]);reply=encode({t:'ok'});}
       else throw Error('unhandled operation '+op);
@@ -86,5 +87,5 @@ export function launch(name='status',type='cmd',version='1.5.1+off',arg=''){
     assert(a,'missing action '+action);return send({t:'action',i:a.i,m:row.i});
   }
   function submit(fields){return send({t:'submit',f:Object.entries(fields).map(([i,v])=>({i,v:{t:'text',v}}))});}
-  return {http,icons,timers,cancellations,toasts,send,respond,view,rows,item,act,submit};
+  return {opened,http,icons,timers,cancellations,toasts,send,respond,view,rows,item,act,submit};
 }

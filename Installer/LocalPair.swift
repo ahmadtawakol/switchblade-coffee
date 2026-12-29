@@ -67,7 +67,26 @@ struct LocalPair: Sendable {
 
     /// Only the helper's loopback socket receives the key. No URL loader, proxy
     /// settings, DNS resolution or redirect handling participates in this request.
-    func managed() throws -> Bool {
+    struct Health: Decodable {
+        let managed: String
+        let version: String?
+        let reserved: String?
+    }
+
+    func managed() throws -> Bool { try health().managed == "on" }
+
+    func reserveIdle() throws {
+        let status = try health()
+        guard status.managed == "off" else { throw Failure.unavailable }
+        // Legacy helpers predate the lease. Their last idle check is retained
+        // only for an explicit upgrade to the first updater-enabled version.
+        if status.version != nil {
+            let claim = try health(reserve: true)
+            guard claim.reserved == "yes" && claim.managed == "off" else { throw Failure.unavailable }
+        }
+    }
+
+    func health(reserve: Bool = false) throws -> Health {
         guard let number = UInt16(port) else { throw Failure.invalid }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.unavailable }
@@ -107,7 +126,8 @@ struct LocalPair: Sendable {
             else { throw Failure.unavailable }
         }
 
-        let request = "GET /status HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n"
+        let operation = reserve ? "POST /reserve-update" : "GET /status"
+        let request = "\(operation) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n"
             + "X-Coffee-Key: \(key)\r\nConnection: close\r\n\r\n"
         try Data(request.utf8).withUnsafeBytes { bytes in
             var offset = 0
@@ -134,7 +154,7 @@ struct LocalPair: Sendable {
         return try Self.parse(reply)
     }
 
-    private static func parse(_ reply: Data) throws -> Bool {
+    private static func parse(_ reply: Data) throws -> Health {
         guard let split = reply.range(of: Data("\r\n\r\n".utf8)),
               let head = String(data: reply[..<split.lowerBound], encoding: .ascii)
         else { throw Failure.badReply }
@@ -156,11 +176,8 @@ struct LocalPair: Sendable {
             default: break
             }
         }
-        struct Status: Decodable { let managed: String }
-        switch (try? JSONDecoder().decode(Status.self, from: body))?.managed {
-        case "on": return true
-        case "off": return false
-        default: throw Failure.badReply
-        }
+        guard let status = try? JSONDecoder().decode(Health.self, from: body),
+              status.managed == "on" || status.managed == "off" else { throw Failure.badReply }
+        return status
     }
 }
