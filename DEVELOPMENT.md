@@ -1,6 +1,6 @@
 # Building and distributing Coffee
 
-The [user installation](README.md#install) is a double-click Mac app. Only maintainers need build tools. This project targets Apple silicon and macOS 15 or later.
+[Install Coffee Basic from GitHub](README.md#install-from-github) with Switchblade’s built-in installer. The optional Coffee Installer app adds the helper, automatic updates or both. Only maintainers need build tools. This project targets Apple silicon and macOS 15 or later.
 
 ## Local build
 
