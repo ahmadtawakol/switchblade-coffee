@@ -21,13 +21,20 @@ Switchblade 0.1.4 uses the extension's icon as a fallback for mug symbols outsid
 
 ## Optional automatic updates
 
-The updater is independent of Coffee Helper. Enabling it saves a copy of Coffee Installer, including its inactive bundled resources, and registers a separate scheduled job. In Basic mode it never registers or starts the sleep helper. Disabling automatic updates removes the job and its saved installer.
+With automatic updates enabled, Coffee checks whether an update is due at startup and hourly. A successful check starts a 24-hour interval. A busy session, another installation or a failed check can defer the next attempt until the following hour.
 
-The job runs briefly at login and hourly to check eligibility. A successful check starts a 24-hour interval. If a Coffee session or installation is in progress, or a check fails, the job can retry on the next hourly run.
+- **With Coffee Helper**, the existing login helper checks for updates. Coffee installs no separate update job.
+- **With Basic alone**, a scheduled task runs the signed `CoffeeUpdater` briefly under your account. It uses no pairing key and never runs the sleep service.
+
+Coffee checks public release information on GitHub. It downloads the installer to a private temporary folder only when applying an update, verifies it and removes the temporary copy afterward. The 1.8.0 installer migrates older installations by removing the saved installer and retiring its scheduled job.
+
+## Installer cleanup
+
+After a successful manual install or update, the installer can move its own running copy to the Trash on exit. This option defaults to on only for `~/Downloads/Coffee Installer.app`. Uncheck it to keep the app. Coffee leaves the ZIP, other downloads and installers in other folders alone. The AI setup prompt asks the assistant to clean up its own temporary download and extraction after success.
 
 ## Manual checks
 
-**Check for Updates** reads public release metadata from GitHub independently of the scheduled job. GitHub receives an ordinary web request. Coffee sends no preferences, pairing keys or app lists. The helper contacts GitHub directly and keeps the release offer in memory. Only **Update to** starts a native download. Coffee verifies the publisher, version and notarization before starting the installer in a private temporary folder. In Basic, **Download Update…** opens a version-specific installer download in your browser.
+**Check for Updates** reads public release metadata from GitHub independently of automatic checks. GitHub receives an ordinary web request. Coffee sends no preferences, pairing keys or app lists. The helper contacts GitHub directly and keeps the release offer in memory. Only **Update to** starts a native download. Coffee verifies the publisher, version and notarization before starting the installer in a private temporary folder. In Basic, **Download Update…** opens a version-specific installer download in your browser.
 
 See [update checks](https://github.com/ahmadtawakol/switchblade-coffee/blob/main/docs/DEVELOPMENT.md#update-checks).
 
@@ -38,10 +45,10 @@ See [update checks](https://github.com/ahmadtawakol/switchblade-coffee/blob/main
 | `~/.config/switchblade/extensions/coffee/` | Basic or paired plugin files |
 | `~/Library/Application Support/SwitchbladeCoffee/` | Optional helper, port, private key, preferences, schedules and diagnostic log |
 | `~/Library/LaunchAgents/local.switchblade.coffee.plist` | Optional helper login item |
-| `~/Library/Application Support/SwitchbladeCoffeeUpdates/` | Optional updater, last-check time and temporary private staging |
-| `~/Library/LaunchAgents/local.switchblade.coffee.updates.plist` | Optional scheduled update job |
+| `~/Library/Application Support/SwitchbladeCoffeeUpdates/` | Automatic update mode in `owner`, successful check time in `last-check`, and `CoffeeUpdater` for Basic only |
+| `~/Library/LaunchAgents/local.switchblade.coffee.basic-updates.plist` | Scheduled update job for Basic only |
 | `~/Library/Caches/local.switchblade.coffee/` | Setup lock |
 
 **Do not share or sync an installed plugin.** An advanced installation embeds the local key in its WebAssembly file. Share the original public release files or source.
 
-Open Coffee Installer and choose **Remove Coffee…** to stop both jobs and uninstall the plugin. Saved schedules and power preferences remain for a reinstall. Basic’s dismissal preference lives in Switchblade’s plugin store.
+Open Coffee Installer and choose **Remove Coffee…** to remove the installed background job and plugin. Saved schedules and power preferences remain for a reinstall. Basic’s dismissal preference lives in Switchblade’s plugin store.

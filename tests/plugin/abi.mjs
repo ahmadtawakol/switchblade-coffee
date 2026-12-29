@@ -37,7 +37,7 @@ function decode(b){
   let result=get(); assert.equal(p,b.length);return result;
 }
 const wasm=new WebAssembly.Module(readFileSync(new URL('../../plugin/plugin.wasm',import.meta.url)));
-export function launch(name='status',type='cmd',version='1.7.1+off',arg=''){
+export function launch(name='status',type='cmd',version='1.8.0+off',arg=''){
   let input,reply,output,req=0,pure=false;
   const opened=[],http=[],timers=[],cancellations=[],icons=[],toasts=[];
   const mem=(p,n)=>Buffer.from(api.memory.buffer,p,n);

@@ -23,5 +23,5 @@ grep -Fq -- '--setup --helper' "$temp/incomplete"
 if SWITCHBLADE_HOME="$temp/custom" "$cli" --setup --helper off --updates off >"$temp/profile" 2>&1; then exit 1; fi
 grep -Fq 'default Switchblade profile' "$temp/profile"
 echo 'Packaged setup command, explicit choices and profile guard passed.'
-/usr/bin/xcrun swiftc -swift-version 5 -O -warnings-as-errors installer/CoffeeInstaller.swift installer/LocalPair.swift installer/SetupPlan.swift installer/SetupCommand.swift installer/ReleaseFeed.swift tests/installer/main.swift -o "$temp/installer-test"
+/usr/bin/xcrun swiftc -swift-version 5 -O -warnings-as-errors installer/CoffeeInstaller.swift installer/LocalPair.swift installer/SetupPlan.swift installer/UpdateStore.swift installer/InstallerCleanup.swift installer/SetupCommand.swift installer/ReleaseFeed.swift tests/installer/main.swift -o "$temp/installer-test"
 PATH=/no-tools DEVELOPER_DIR=/no-developer-tools "$temp/installer-test" "$app"

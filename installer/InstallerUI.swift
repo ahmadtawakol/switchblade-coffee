@@ -8,7 +8,7 @@ struct CoffeeInstallerApp: App {
     init() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments == ["--check-for-updates"] { exit(UpdateRunner.run()) }
-        if arguments.first == "--apply-update" { exit(SettingsUpdate.run(arguments)) }
+        if arguments.first == "--apply-update" || arguments.first == "--apply-automatic-update" { exit(SettingsUpdate.run(arguments)) }
         if arguments.first?.hasPrefix("--") == true {
             exit(SetupCommand.run(arguments))
         }
@@ -59,6 +59,8 @@ private final class InstallerController: NSObject, NSApplicationDelegate, Observ
     @Published private(set) var version = ""
     @Published var helper = false
     @Published var updates = false
+    @Published var trashInstaller = InstallerCleanup.isDownload
+    private var cleanOnExit = false
     private(set) var hadHelper = false
     private var started = false
     private var running = false
@@ -96,7 +98,13 @@ private final class InstallerController: NSObject, NSApplicationDelegate, Observ
                     updates = info.updates
                     screen = .ready(installed: info.basic || info.helper || info.updates)
                 } else {
+                    cleanOnExit = operation != .remove && trashInstaller
                     screen = .finished(operation)
+                    if cleanOnExit {
+                        DispatchQueue.main.asyncAfter(deadline:.now()+4) {
+                            NSApp.terminate(nil)
+                        }
+                    }
                 }
             } catch {
                 screen = .failed(operation, error.localizedDescription)
@@ -104,6 +112,10 @@ private final class InstallerController: NSObject, NSApplicationDelegate, Observ
             running = false
             if quitRequested { NSApp.reply(toApplicationShouldTerminate: true) }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        InstallerCleanup.runAfterSuccess(enabled:cleanOnExit)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -182,12 +194,18 @@ private struct InstallerView: View {
                            isOn: $controller.helper)
                     Divider().padding(.leading, 34)
                     option("arrow.triangle.2.circlepath", "Automatic Updates",
-                           "Checks GitHub once a day, updates Coffee when idle, then exits. Works without Coffee Helper.",
+                           controller.helper
+                               ? "Coffee Helper checks daily and updates when idle. No separate updater runs."
+                               : "A scheduled updater checks daily and exits. It doesn’t run Coffee Helper.",
                            isOn: $controller.updates)
                 }
                 .padding(15)
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+                if InstallerCleanup.isDownload {
+                    Toggle("Move Coffee Installer to Trash after setup", isOn:$controller.trashInstaller)
+                        .toggleStyle(.checkbox)
+                }
                 Text(installationNote(installed: installed))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -204,6 +222,9 @@ private struct InstallerView: View {
                 if operation == .remove {
                     Text("Coffee and its background jobs have been removed. Your saved schedules and power preferences remain on this Mac.")
                 } else {
+                    if controller.trashInstaller {
+                        Text("Coffee Installer will close and move to Trash. Your ZIP stays in Downloads.")
+                    }
                     Text("Close and reopen the Switchblade launcher, then search for **Coffee**.")
                     if controller.helper {
                         Text("Clear the search to see the mug. If all three slots are full, make room in Switchblade’s Widgets settings.")

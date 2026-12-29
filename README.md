@@ -43,6 +43,8 @@ Install Coffee Basic on my Mac using the Switchblade CLI at
    "./Coffee Installer.app/Contents/MacOS/CoffeeInstaller" --setup --helper H --updates U
    Wait for a successful exit and check both reported settings against
    my answers. If setup fails, stop and tell me the error.
+   After success, remove only the temporary folder you created for
+   this download and extraction. Leave my existing downloads untouched.
 7. Verify Coffee with `ext list --json`, report which options are enabled
    and tell me how to open Coffee. Leave Keep Awake unchanged.
 
@@ -75,9 +77,11 @@ Open **Coffee** in Switchblade. Choose **Toggle Caffeinate** to use the built-in
 Select **Install Optional Helper…** in Coffee or select the **Install helper to enable widget** card. This shows the setup details. Choose **Download Installer** to get the [prebuilt installer](https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip). Unzip it, open **Coffee Installer** and choose either, both or neither option.
 
 - **Coffee Helper** adds the live widget and advanced commands. It starts at login and keeps timers running when Switchblade is closed.
-- **Automatic Updates** checks GitHub once a day and installs verified releases when idle. It runs briefly and exits. It can update Basic without enabling the sleep helper.
+- **Automatic Updates** checks GitHub daily and installs verified releases when idle. Coffee Helper handles this itself. With Basic alone, a small scheduled updater runs briefly and exits.
 
-Confirm your choices, then reopen the launcher. With both switches off, no native background job is installed. If your assistant already applied your choices, you can skip this step. To change them later, open Coffee Installer.
+If you opened **Coffee Installer.app** directly from Downloads, the option to move it to the Trash after successful setup is on by default. Uncheck it to keep the app. The ZIP and copies in other folders stay untouched.
+
+Confirm your choices, then reopen the launcher. With both switches off, no native background job is installed. If your assistant already applied your choices, you can skip this step.
 
 ## With Coffee Helper
 
@@ -113,11 +117,13 @@ Open **Coffee Settings → Check for Updates** to see the installed version and 
 - **With Coffee Helper**, choose **Update to** followed by the version number. Coffee verifies the download and updates the plugin and helper together. Your pairing, preferences and automatic update choice stay intact. If a Coffee session is running, end it before installing.
 - **With Basic**, choose **Download Update…** and open Coffee Installer to finish. Switchblade’s plugin sandbox cannot replace its own files. You can also repeat the GitHub installation command for Basic.
 
-**Automatic Updates** checks daily when enabled. A busy installer or an active session defers the update. Failed checks retry on the next hourly run. Manual checks work even when automatic updates are off.
+**Automatic Updates** waits 24 hours after a successful check. If a session is active or a check fails, Coffee can retry the next hour. Manual checks work even when automatic updates are off.
+
+Starting with 1.8.0, Coffee keeps no copy of the installer for updates. Upgrading removes the old saved installer and its scheduled job while preserving your update preference.
 
 If you’re upgrading from a release before 1.7.0, [download Coffee Installer](https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip) and choose **Update Coffee**. Running the GitHub install command over a helper installation replaces the paired plugin with Basic.
 
-To change what runs on your Mac, select **Coffee Settings → Helper and Automatic Updates…** to download Coffee Installer. Open the installer to change either option. Switching off **Coffee Helper** restores Basic. Turning off **Automatic Updates** removes the scheduled job.
+To change either option, download Coffee Installer again from **Coffee Settings**. Switching off **Coffee Helper** restores Basic. Turning off **Automatic Updates** stops automatic checks and removes the Basic updater if present.
 
 For a Basic-only install with no optional jobs, run `/Applications/Switchblade.app/Contents/MacOS/switchblade ext remove coffee`. If you have enabled either option, choose **Remove Coffee…** in Coffee Installer so the jobs are removed as well. Saved schedules and power preferences survive removal.
 

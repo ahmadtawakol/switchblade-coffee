@@ -2,6 +2,14 @@ import AppKit
 import Foundation
 import Darwin
 
+// With Basic, the same signed binary runs once per scheduled check. Exit
+// before opening a socket, loading any pairing data or starting AppKit.
+if Array(CommandLine.arguments.dropFirst()) == ["--basic-updates"] {
+    guard let build = try? ReleaseFeed.Build(version:ManualUpdates.version, number:ManualUpdates.build)
+    else { exit(1) }
+    exit(UpdateRunner.runBasic(executable:URL(fileURLWithPath:CommandLine.arguments[0]), installed:build))
+}
+
 // A narrow bridge for the sandboxed Switchblade widget. Only the local, per-user
 // plugin knows the installation key. Never interpret input as a shell command.
 private let reads: Set<String> = ["status", "apps", "schedules", "blockers", "settings"]
@@ -269,6 +277,16 @@ let wake = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace
     guard !reserved else { return }
     engine.tick()
     display(engine.handle("status", ""))
+}
+// Start after the listener. A previous updater may still be waiting for
+// health while holding the setup lock. Only the login job schedules checks.
+if getppid() == 1 && ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil {
+    let schedule = Timer(timeInterval:3600, repeats:true) { _ in
+        updates.automaticCheck { reserved || engine.hasSession }
+    }
+    schedule.fireDate = Date().addingTimeInterval(2)
+    schedule.tolerance = 60
+    RunLoop.main.add(schedule,forMode:.common)
 }
 app.run()
 engine.shutdown()

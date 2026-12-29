@@ -16,7 +16,7 @@ func runManualTests() throws {
     try fm.createDirectory(at:home, withIntermediateDirectories:false, attributes:[.posixPermissions:0o700])
     defer { try? fm.removeItem(at:home) }
     let executable = home.appendingPathComponent("CoffeeHelper")
-    let job = home.appendingPathComponent("Library/LaunchAgents/local.switchblade.coffee.updates.plist")
+    let store = try UpdateStore(home:home)
     let target = try ReleaseFeed.Version("9.10.0")
     let url = URL(string:"https://example.invalid/Coffee-Installer-macOS.zip")!
     let asset: ReleaseFeed.Offer = (target,url,1234)
@@ -46,7 +46,8 @@ func runManualTests() throws {
         try fm.createDirectory(at:app, withIntermediateDirectories:false)
         if refuseDownload { throw ReleaseFeed.Failure.signature }
         return app
-    }, launch: { candidate, completion in
+    }, launch: { candidate, automatic, completion in
+        precondition(!automatic)
         precondition(Thread.isMainThread && !busy)
         precondition(candidate == staged.last!.appendingPathComponent("Coffee Installer.app", isDirectory:true))
         precondition(fm.fileExists(atPath:candidate.path))
@@ -69,10 +70,9 @@ func runManualTests() throws {
     }
 
     precondition(state() == "idle" && fields()["automaticUpdates"] == "off")
-    try fm.createDirectory(at:job.deletingLastPathComponent(),withIntermediateDirectories:true)
-    try Data().write(to:job)
+    try store.configure(source:home, helper:true, updates:true) {}
     precondition(fields()["automaticUpdates"] == "on")
-    try fm.removeItem(at:job)
+    try store.disable()
     install()
     precondition(fields()["automaticUpdates"] == "off" && state() == "idle" && lookups == 0)
 
@@ -130,3 +130,75 @@ func runManualTests() throws {
 }
 
 try runManualTests()
+
+// Drive the actual helper's timer path, with a private profile, a simulated
+// clock and an injected release feed. Never touch launchd or the network.
+func testAutomatic() throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("Coffee timer " + UUID().uuidString)
+    try fm.createDirectory(at:home, withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    defer { try? fm.removeItem(at:home) }
+    let exe = home.appendingPathComponent("Library/Application Support/SwitchbladeCoffee/CoffeeHelper")
+    let store = try UpdateStore(home:home)
+    let target = UpdateRunner.plugin(home:home)
+    try fm.createDirectory(at:target,withIntermediateDirectories:true)
+    try Data(CoffeeInstaller.label.utf8).write(to:target.appendingPathComponent(CoffeeInstaller.marker))
+    try Data("version = \"\(ManualUpdates.version)+on\"\n".utf8).write(to:target.appendingPathComponent("switchblade.toml"))
+    let wasm = target.appendingPathComponent("plugin.wasm")
+    try Data([1]).write(to:wasm)
+    let start = Date(timeIntervalSince1970:1_800_000_000)
+    var calls=0, downloads=0, handoffs=0
+    var staged:URL?
+    var blockAfterDownload = false
+    let checker = ManualUpdates(executable:exe,home:home,lookup:{ version in
+        precondition(version.text == ManualUpdates.version && !Thread.isMainThread)
+        calls += 1
+        if calls == 1 { throw ReleaseFeed.Failure.transfer }
+        if calls == 2 { return nil }
+        return (try ReleaseFeed.Version("9.0.0"),URL(string:"https://example.invalid/never")!,100)
+    }, download:{ _,source,folder in
+        precondition(source == exe)
+        downloads += 1
+        if blockAfterDownload { try store.disable() }
+        staged = folder
+        return folder.appendingPathComponent("Coffee Installer.app")
+    }, launch:{ _,automatic,done in
+        precondition(automatic)
+        handoffs += 1
+        done(true)
+    })
+    func fire(_ hours:Int, busy:Bool=false) {
+        let date = start.addingTimeInterval(TimeInterval(hours*3600))
+        checker.automaticCheck(now:date) { busy }
+        checker.automaticCheck(now:date) { busy }
+        waitFor("automatic check") { !checker.scheduledCheck }
+    }
+    fire(0)
+    precondition(calls == 0)
+    try store.configure(source:home, helper:true,updates:true) {}
+    precondition(!fm.fileExists(atPath:store.plist.path) && !fm.fileExists(atPath:store.worker.path))
+    precondition(!fm.fileExists(atPath:store.app.path) && !fm.fileExists(atPath:store.legacyPlist.path))
+    fire(0,busy:true)
+    precondition(calls == 0)
+    fire(1)
+    precondition(calls == 1 && !fm.fileExists(atPath:store.lastCheck.path))
+    fire(2)
+    fire(25)
+    precondition(calls == 2 && downloads == 0 && handoffs == 0)
+    blockAfterDownload = true
+    fire(26)
+    waitFor("opt-out while staging") { checker.fields(busy:false)["updateState"] != "installing" }
+    precondition(calls == 3 && downloads == 1 && handoffs == 0 && !store.enabled)
+    try store.configure(source:home,helper:true,updates:true) {}
+    blockAfterDownload = false
+    fire(27)
+    waitFor("automatic handoff") { handoffs == 1 }
+    precondition(calls == 4 && downloads == 2 && handoffs == 1)
+    if let staged { try fm.removeItem(at:staged) }
+    try fm.removeItem(at:wasm)
+    let ready = try UpdateRunner.prepareHelper(home:home,store:store,executable:exe,version:ManualUpdates.version)
+    precondition(!ready)
+    print("Helper-owned automatic checks, no standalone job, opt-out, deferred sessions, retries and 24-hour interval passed.")
+}
+
+try testAutomatic()

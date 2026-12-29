@@ -37,6 +37,7 @@ struct SetupCommand {
             try ReleaseFeed.assess(app)
             let plan = try SetupPlan()
             try command.apply(to: plan)
+            InstallerCleanup.runAfterSuccess(enabled:true)
             print("Coffee \(plan.version) verified. Coffee Helper \(command.helper ? "on" : "off"). Automatic Updates \(command.updates ? "on" : "off").")
             return 0
         } catch {
@@ -49,7 +50,7 @@ struct SetupCommand {
 // The downloaded app runs outside the helper's launch job. Recheck the live
 // pairing and choices under the install lock immediately before replacement.
 enum SettingsUpdate {
-    static func apply(_ plan: SetupPlan, from previous: String) throws {
+    static func apply(_ plan: SetupPlan, from previous: String, automatic: Bool = false) throws {
         try plan.withLock {
             let core = plan.core
             let fm = FileManager.default
@@ -64,18 +65,14 @@ enum SettingsUpdate {
                 throw ReleaseFeed.Failure.version
             }
             let store = plan.updater
-            let active = try store.service.loaded()
-            if plan.updatesEnabled {
-                guard active else { throw InstallError("The automatic updater is disabled in Login Items.") }
-                try store.replacing(with:core.contents.deletingLastPathComponent(), scheduled:true) {
-                    try core.install(withHelper:true)
-                }
-            } else {
-                guard !active, !fm.fileExists(atPath:store.plist.path), !fm.fileExists(atPath:store.app.path) else {
-                    throw InstallError("Repair the existing updater in Coffee Installer.")
-                }
-                try core.install(withHelper:true)
+            guard !store.basicEnabled, !fm.fileExists(atPath:store.plist.path),
+                  !fm.fileExists(atPath:store.worker.path) else {
+                throw InstallError("Repair the existing updater in Coffee Installer.")
             }
+            if automatic && !store.helperEnabled { throw InstallError("Automatic updates are off.") }
+            let legacy = store.legacyEnabled ? try store.legacy.loaded() : false
+            try plan.installComponents(helper:true, updates:store.helperEnabled || legacy)
+            if automatic { try UpdateRunner.success(store,at:Date()) }
             guard try pair.health().version == plan.version else { throw ReleaseFeed.Failure.version }
         }
     }
@@ -88,7 +85,7 @@ enum SettingsUpdate {
             let team = try ReleaseFeed.signingTeam(plan.core.helper, helper:true, team:nil)
             try ReleaseFeed.verifySignatures(of:app, matching:team)
             try ReleaseFeed.assess(app)
-            try apply(plan, from:args[1])
+            try apply(plan, from:args[1], automatic:args[0] == "--apply-automatic-update")
             // Remove just our own verified, temporary download. Leave the
             // original app intact when running from a normal install location.
             let fm = FileManager.default

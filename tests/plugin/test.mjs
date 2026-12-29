@@ -109,7 +109,7 @@ test('Status requests are idempotent, start and stop explicit, external state di
 });
 test('Ordinary Toggle is a one-shot no-view command with no widget argument',()=>{
   const manifest=readFileSync(new URL('../../plugin/switchblade.toml',import.meta.url),'utf8');
-  assert.match(manifest,/^version = "1\.7\.1\+off"$/m);
+  assert.match(manifest,/^version = "1\.8\.0\+off"$/m);
   const toggle=manifest.split('[[commands]]').find(entry=>/^name = "toggle"$/m.test(entry));
   assert.match(toggle,/^mode = "no-view"$/m);
   const c=launch('toggle');
@@ -283,7 +283,7 @@ test('Mug is outlined when off, filled when on, and alert states keep their mean
 
 test('The root widget acknowledges the icon the host loaded, independently of the requested state',()=>{
   for(const [suffix, symbol, fixture] of [['off','mug',on],['on','mug.fill',off]]){
-    const c=launch('status','widget','1.7.1+'+suffix);
+    const c=launch('status','widget','1.8.0+'+suffix);
     assert.deepEqual(c.icons,[symbol]);
     c.respond({...fixture,watch:'1.2'});
     assert.deepEqual(c.icons,[symbol]);
@@ -306,11 +306,11 @@ test('No response hides advanced options and exposes a safe standalone toggle un
 
 // All updater requests are authenticated loopback messages in the mock ABI.
 // A check and a release install must each come from an explicit, visible row.
-const settings = {...off,version:'1.7.1',updateState:'idle',updateVersion:'',updateMessage:'',automaticUpdates:'off'};
+const settings = {...off,version:'1.8.0',updateState:'idle',updateVersion:'',updateMessage:'',automaticUpdates:'off'};
 const available = {...settings,updateState:'available',updateVersion:'1.10.0'};
 const checking = {...settings,updateState:'checking'};
 const installing = {...available,updateState:'installing'};
-function openSettings(reply=settings, version='1.7.1+off') {
+function openSettings(reply=settings, version='1.8.0+off') {
   const c=launch('settings','cmd',version);
   request(c,'GET','settings');
   c.respond(reply);
@@ -321,8 +321,8 @@ const forge=(c,id,item=id)=>c.send({t:'action',i:id,m:item});
 const dropped=c=>c.send({t:'hdone',i:c.http.at(-1).id,err:{k:'network'}});
 
 test('Full settings display the helper version and automatic setting, with a suffix-free plugin fallback',()=>{
-  for(const [reply,version] of [[off,'1.7.1'],[settings,'1.7.1'],[{...settings,version:'1.7.2+on'},'1.7.2']]){
-    const c=openSettings(reply,'1.7.1+on');
+  for(const [reply,version] of [[off,'1.8.0'],[settings,'1.8.0'],[{...settings,version:'1.8.1+on'},'1.8.1']]){
+    const c=openSettings(reply,'1.8.0+on');
     assert.equal(c.item('check-update').t,'Check for Updates');
     assert.equal(c.item('check-update').ac,'Installed '+version);
     assert(!c.rows().some(r=>r.i==='install-update'));
@@ -356,6 +356,20 @@ test('Check requires an explicit action, polls settings, and stops at up to date
   assert.deepEqual(posts(c),[['check-update','']]);
 });
 
+test('A 1.7.1 helper can be updated explicitly to 1.8.0 and the restarted helper provides its new version',()=>{
+  const previous={...settings,version:'1.7.1'};
+  const c=openSettings(previous,'1.7.1+off');
+  assert.equal(c.item('check-update').ac,'Installed 1.7.1');
+  c.act('check-update');request(c,'POST','check-update');
+  c.respond({...previous,updateState:'available',updateVersion:'1.8.0'});
+  assert.equal(c.item('install-update').t,'Update to 1.8.0');
+  c.act('install-update');request(c,'POST','install-update','1.8.0');
+  dropped(c);c.send(tick);request(c,'GET','settings');c.respond(settings);
+  assert.equal(c.item('check-update').ac,'Installed 1.8.0');
+  assert.equal(c.item('check-update').s,'Updated to 1.8.0');
+  assert.deepEqual(posts(c),[['check-update',''],['install-update','1.8.0']]);
+});
+
 test('Available release is a separate action with the exact target and success result',()=>{
   const c=openSettings();
   c.send({t:'query',q:'check for'});assert.equal(c.rows().length,1);
@@ -363,7 +377,7 @@ test('Available release is a separate action with the exact target and success r
   c.respond(available);
   assert.equal(c.item('install-update').t,'Update to 1.10.0');
   assert.equal(c.item('check-update').a[0].i,'check-update');
-  assert.equal(c.item('check-update').ac,'Installed 1.7.1');
+  assert.equal(c.item('check-update').ac,'Installed 1.8.0');
   c.send(tick);assert.equal(c.http.length,2);
   const progress=c.act('install-update');assert(progress.ld);
   assert.equal(progress.sl,'check-update');
@@ -386,7 +400,7 @@ test('Helper restart recovers using reads only, with success confirmed by the ne
     const c=openSettings(available);
     c.act('install-update');
     if(lostPost)dropped(c);else c.respond({...installing,updateVersion:''});
-    for(const interrupt of [()=>c.respond({...off,version:'1.7.1',reserved:'yes'}),()=>c.respond('',503),()=>c.respond('{'),()=>dropped(c)]){
+    for(const interrupt of [()=>c.respond({...off,version:'1.8.0',reserved:'yes'}),()=>c.respond('',503),()=>c.respond('{'),()=>dropped(c)]){
       c.send(tick);request(c,'GET','settings');
       interrupt();
       assert.match(c.item('check-update').s,/Reconnecting/);
@@ -412,7 +426,7 @@ test('No false success when old helper returns, bounded retries and read-only re
   c.act('check-update');request(c,'GET','settings');
   c.respond(settings);
   assert.match(c.item('check-update').s,/confirm/);
-  assert.equal(c.item('check-update').ac,'Installed 1.7.1');
+  assert.equal(c.item('check-update').ac,'Installed 1.8.0');
   assert.deepEqual(posts(c),[['install-update','1.10.0']]);
 });
 
@@ -455,7 +469,7 @@ test('Only visible settings items can trigger updates, and arbitrary versions ne
   assert.equal(c.http.length,1);
   c.send({t:'back'});request(c,'GET','status');c.respond(available);
   forge(c,'install-update');forge(c,'check-update');assert.deepEqual(posts(c),[]);
-  for(const version of ['','1.7.1','1.6.9','1.8','v1.8.0','1.8.0+on','01.8.0','1.8.0-beta','1.8.0/other','1.8.0\n']){
+  for(const version of ['','1.8.0','1.7.1','1.9','v1.8.1','1.8.1+on','01.8.1','1.8.1-beta','1.8.1/other','1.8.1\n']){
     const invalid=openSettings({...available,updateVersion:version});
     assert(!invalid.rows().some(r=>r.i==='install-update'),version);
     forge(invalid,'install-update');

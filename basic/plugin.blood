@@ -208,7 +208,7 @@ priv fn setup(s: State) -> plugin.View {
     let updates = s.page == "updates"
     let title = if updates { "Automatic Updates" } else { "Install Optional Helper" }
     let intro = if updates {
-        "The optional updater checks GitHub once a day and installs signed updates when Coffee is idle. You can enable updates without the Coffee helper."
+        "A small scheduled updater checks GitHub once a day and installs signed updates when Coffee is idle. It works without the Coffee helper. Coffee keeps no copy of the installer app."
     } else {
         "Add timed sessions, weekly schedules, live status and a menu bar icon. The helper runs in the background and starts at login. You can keep using the basic toggle without it."
     }

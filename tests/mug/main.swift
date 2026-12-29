@@ -15,7 +15,7 @@ mug.update(true)
 precondition(read()==initial && refreshes == 0)
 try "local.switchblade.coffee".write(to:marker,atomically:true,encoding:.utf8)
 mug.update(CoffeeMug.active(title:"Coffee On"))
-let filled = initial.replacingOccurrences(of:"1.7.1+off",with:"1.7.1+on").replacingOccurrences(of:"icon = \"mug\"",with:"icon = \"mug.fill\"")
+let filled = initial.replacingOccurrences(of:"1.8.0+off",with:"1.8.0+on").replacingOccurrences(of:"icon = \"mug\"",with:"icon = \"mug.fill\"")
 precondition(read()==filled && filled != initial)
 let originalInode=inode()
 for _ in 0..<20 { mug.update(true) }

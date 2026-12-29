@@ -42,9 +42,13 @@ Both arguments are required, in that order. Use `on` or `off` for each. If both 
 
 On success the command exits with zero and reports both choices after checking the installed files and login items. On failure it exits with a nonzero status and writes the error to standard error. The preview build can exercise the parser and the isolated installer tests. It cannot apply options through the signed setup command.
 
+The interactive installer offers to move its running copy to the Trash on exit after a successful install or update. The option defaults to on only when launched directly as `~/Downloads/Coffee Installer.app`. The user can uncheck it. ZIP files and other locations are excluded. Command-line callers manage their own temporary extraction.
+
 ## Update checks
 
-The scheduled updater waits up to 15 seconds for the setup lock before inspecting installed files. If setup is still running or Coffee has a managed session, the job defers without reporting an error. Only a successful check starts the 24-hour interval. The next hourly run can retry failures. Look for the `local.switchblade.coffee.updates` subsystem in Console for diagnostics.
+Starting with 1.8.0, automatic updates use one of two paths. With the helper enabled, `CoffeeHelper` checks at startup and hourly within its existing process. With Basic alone, the per-user `local.switchblade.coffee.basic-updates` job runs `CoffeeUpdater --basic-updates` and exits. This is the same signed native binary in update-only mode. It skips pairing and the sleep service.
+
+`~/Library/Application Support/SwitchbladeCoffeeUpdates/` contains the `owner` marker, the `last-check` timestamp and, for Basic only, `CoffeeUpdater`. A successful check starts the 24-hour interval. Failed checks and busy sessions can retry hourly. Migration retires the legacy `local.switchblade.coffee.updates` job and its saved `Coffee Installer.app`. The new paths stage a verified installer only for an actual update and remove it afterward.
 
 Manual checks bypass the daily interval. Basic can fetch public release metadata over HTTPS and open a pinned installer download. The paired plugin asks the local helper to check, then separately requests installation of the exact offered version. Refreshes read local state only. The helper uses Launch Services to start the verified installer independently of the helper process it replaces.
 

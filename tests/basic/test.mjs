@@ -28,7 +28,7 @@ function readManifest(){
 
 test('Basic package contains just two commands, a setup-only widget and a single HTTPS host',()=>{
   const {capabilities,commands,widgets,...meta}=readManifest();
-  assert.deepEqual(meta,{schema:2,abi:1,slug:'coffee',title:'Coffee',version:'1.7.1',icon:'mug',tint:'amber',wasm:'plugin.wasm'});
+  assert.deepEqual(meta,{schema:2,abi:1,slug:'coffee',title:'Coffee',version:'1.8.0',icon:'mug',tint:'amber',wasm:'plugin.wasm'});
   assert.deepEqual(capabilities,{http:['api.github.com'],open:['switchblade://','https://'],store:true});
   assert.deepEqual(commands.map(({keywords,...command})=>command),[
     {name:'status',title:'Coffee',mode:'view'},
@@ -102,6 +102,8 @@ for(const path of ['helper','updates']){
       assert.equal(detail.ti,'Automatic Updates');
       assert.match(detail.md,/once a day/);assert.match(detail.md,/signed updates/);
       assert.match(detail.md,/without the Coffee helper/);
+      assert.match(detail.md,/small scheduled updater/);
+      assert.match(detail.md,/keeps no copy of the installer app/);
     }
     assert.equal(detail.a[0].t,'Download Installer');
     c.send({t:'back'});assert.deepEqual(ids(c),before);assert.deepEqual(c.opened,[]);
@@ -181,15 +183,24 @@ test('The settings check is explicit, uses the host version and checks only the 
   assert.equal(c.store.size,0);
 });
 
+test('Basic on 1.7.1 offers the 1.8.0 installer only after a manual check',()=>{
+  const c=launch('status',{version:'1.7.1'});
+  c.act('settings');assert.deepEqual(c.http,[]);
+  c.act('check-update');c.respond(release('1.8.0'));
+  assert.match(row(c,'check-update').s,/Installed 1\.7\.1 .*1\.8\.0 available/);
+  assert.deepEqual(c.opened,[]);
+  c.act('download-update');assert.deepEqual(c.opened,[download('1.8.0')]);
+});
+
 test('Equal and older versions never offer a download, newer patch and major versions do',()=>{
   const c=launch();
   c.act('settings');
-  for(const v of ['1.7.2','1.7.1','1.6.99','2.0.0','0.20.0']){
+  for(const v of ['1.8.1','1.8.0','1.7.1','2.0.0','0.20.0']){
     c.act('check-update'); assert(!row(c,'download-update'));
     c.respond(release(v));
-    if(v==='1.7.2'||v==='2.0.0') assert(row(c,'download-update'));
+    if(v==='1.8.1'||v==='2.0.0') assert(row(c,'download-update'));
     else {
-      assert.match(row(c,'check-update').s,/1\.7\.1.*Up to date/);
+      assert.match(row(c,'check-update').s,/1\.8\.0.*Up to date/);
       assert(!row(c,'download-update'));c.send(fake('download-update'));
     }
     assert.deepEqual(c.opened,[]);

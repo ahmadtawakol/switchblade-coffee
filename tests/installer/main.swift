@@ -55,7 +55,7 @@ func runTest() throws {
         try? fm.removeItem(at: home)
     }
     let contents = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Contents")
-    let version = "1.7.1"
+    let version = "1.8.0"
     let sb = URL(fileURLWithPath: "/Applications/Switchblade.app/Contents/MacOS/switchblade")
     let setup = try CoffeeInstaller(home:home, contents:contents, version:version, switchblade:sb, agent:agent)
     let plugin = setup.target.appendingPathComponent("plugin.wasm")
@@ -218,8 +218,13 @@ func runFirstSetupTest() throws {
                 let choice = try command(enableHelper,automatic)
                 try choice.apply(to:plan)
                 precondition(plan.helperInstalled == enableHelper && plan.basicInstalled == !enableHelper)
-                precondition(plan.updatesEnabled == automatic && updates.active == automatic)
-                precondition(helper.starts == (enableHelper ? 1 : 0) && updates.starts == (automatic ? 1 : 0))
+                let worker = automatic && !enableHelper
+                precondition(plan.updatesEnabled == automatic && updates.active == worker)
+                precondition(plan.updater.helperEnabled == (automatic && enableHelper))
+                precondition(fm.fileExists(atPath:plan.updater.plist.path) == worker)
+                precondition(fm.fileExists(atPath:plan.updater.worker.path) == worker)
+                precondition(!fm.fileExists(atPath:plan.updater.app.path))
+                precondition(helper.starts == (enableHelper ? 1 : 0) && updates.starts == (worker ? 1 : 0))
                 let pid = helper.process?.processIdentifier
                 if enableHelper {
                     precondition(helper.process?.isRunning == true)
@@ -233,7 +238,7 @@ func runFirstSetupTest() throws {
                 if enableHelper != automatic {
                     requireFailure { try command(!enableHelper,!automatic).apply(to:plan) }
                 }
-                precondition(helper.process?.processIdentifier == pid && updates.active == automatic)
+                precondition(helper.process?.processIdentifier == pid && updates.active == worker)
                 precondition(helper.starts == (enableHelper ? 1 : 0) && updates.stops == 0)
                 if enableHelper && !automatic {
                     let pair = try startFixtureSession(plan,duration:"10s")
@@ -271,10 +276,10 @@ func runFirstSetupTest() throws {
     for helperLabel in [false,true] {
         try fixture { plan, helper, updates in
             let plist = helperLabel ? plan.core.plist : plan.updater.plist
-            let updater = plan.updater.app.appendingPathComponent("Contents/MacOS/CoffeeInstaller")
+            let updater = plan.updater.worker
             let fields: [String:Any] = [
-                "Label":helperLabel ? CoffeeInstaller.label : UpdateStore.label,
-                "ProgramArguments":helperLabel ? [plan.core.helper.path] : [updater.path,"--check-for-updates"]
+                "Label":helperLabel ? CoffeeInstaller.label : UpdateStore.basicLabel,
+                "ProgramArguments":helperLabel ? [plan.core.helper.path] : [updater.path,"--basic-updates"]
             ]
             let original = try PropertyListSerialization.data(fromPropertyList:fields,format:.xml,options:0)
             try fm.createDirectory(at:plist.deletingLastPathComponent(),withIntermediateDirectories:true)
@@ -317,7 +322,7 @@ func runPlanTest() throws {
     let home = fm.temporaryDirectory.appendingPathComponent("Coffee Plan " + UUID().uuidString)
     try fm.createDirectory(at:home, withIntermediateDirectories:false, attributes:[.posixPermissions:0o700])
     let helper = TestAgent(home)
-    let updates = TestUpdater()
+    let updates = TestUpdater(), legacy = TestUpdater()
     defer {
         try? helper.stop()
         try? fm.removeItem(at:home)
@@ -333,21 +338,24 @@ func runPlanTest() throws {
     try fm.createDirectory(at:target.deletingLastPathComponent(), withIntermediateDirectories:true)
     try fm.copyItem(at:basic, to:target)
     func readPlan() throws -> SetupPlan {
-        try SetupPlan(home:home, app:app, agent:helper, updates:updates)
+        try SetupPlan(home:home, app:app, agent:helper, updates:updates, legacy:legacy)
     }
     let plan = try readPlan()
     let store = plan.updater
     let saved = plan.core.folder.appendingPathComponent("schedule.json")
     let prefs = Data(#"{"flags":"di","days":{"Mon":{"from":540,"to":600,"paused":true}}}"#.utf8)
-    let oldVersion = "1.7.0"
-    let latest = try ReleaseFeed.Version(plan.version)
-    let older = try ReleaseFeed.Version(oldVersion)
-    precondition(latest > older)
+    let old = try ReleaseFeed.Build(version:"1.7.1",number:"5")
+    let latest = try ReleaseFeed.Build(app:app)
+    precondition(latest.version > old.version && latest.number > old.number)
 
     func verify(helper enabled: Bool, updates automatic: Bool) throws {
         let reopened = try readPlan()
         precondition(reopened.basicInstalled == !enabled && reopened.helperInstalled == enabled)
-        precondition(reopened.updatesEnabled == automatic && updates.active == automatic)
+        let worker = automatic && !enabled
+        precondition(reopened.updatesEnabled == automatic && updates.active == worker)
+        precondition(store.basicEnabled == worker && store.helperEnabled == (enabled && automatic))
+        precondition(!legacy.active && !store.legacyEnabled)
+        precondition(!fm.fileExists(atPath:store.app.path) && !fm.fileExists(atPath:store.legacyPlist.path))
         precondition((helper.process?.isRunning == true) == enabled)
         let config = try String(contentsOf:manifest, encoding:.utf8)
         let binary = try Data(contentsOf:wasm)
@@ -364,32 +372,30 @@ func runPlanTest() throws {
             precondition(!fm.fileExists(atPath:plan.core.plist.path))
             precondition(!fm.fileExists(atPath:plan.core.folder.appendingPathComponent("local.key").path))
         }
-        if automatic {
+        if worker {
             let plist = try PropertyListSerialization.propertyList(from:Data(contentsOf:store.plist), format:nil) as! [String:Any]
-            precondition(plist["Label"] as? String == UpdateStore.label)
-            precondition(plist["ProgramArguments"] as? [String] == [
-                store.app.appendingPathComponent("Contents/MacOS/CoffeeInstaller").path, "--check-for-updates"
-            ])
-            precondition(plist["KeepAlive"] as? Bool != true)
-            let build = try ReleaseFeed.Build(app:store.app)
-            precondition(build.version == latest)
-            let files = try fm.contentsOfDirectory(atPath:store.directory.path)
-            precondition(!files.contains { $0.hasPrefix(".download-") || $0.hasPrefix(".staged-") })
+            precondition(plist["Label"] as? String == UpdateStore.basicLabel)
+            precondition(plist["ProgramArguments"] as? [String] == [store.worker.path, "--basic-updates"])
+            precondition(plist["RunAtLoad"] as? Bool == true && plist["KeepAlive"] as? Bool != true)
+            precondition(plist["StartInterval"] as? Int == 3600)
+            let source = app.appendingPathComponent("Contents/Helpers/CoffeeHelper")
+            precondition(fm.contentsEqual(atPath:store.worker.path, andPath:source.path))
         } else {
-            precondition(!fm.fileExists(atPath:store.plist.path) && !fm.fileExists(atPath:store.app.path))
+            precondition(!fm.fileExists(atPath:store.plist.path) && !fm.fileExists(atPath:store.worker.path))
+        }
+        if fm.fileExists(atPath:store.directory.path) {
+            let files = try fm.contentsOfDirectory(atPath:store.directory.path)
+            precondition(!files.contains { $0.hasPrefix(".download-") || ($0.hasPrefix(".coffee-") && $0 != ".coffee-updater") })
         }
     }
 
     var fetches = 0
     var day = Date(timeIntervalSince1970:1_800_000_000)
-    func check(_ now: Date, candidate: Bool = false) throws {
+    func check(_ now: Date, installed: ReleaseFeed.Build = latest, candidate: Bool = false) throws {
         try plan.withLock {
-            try UpdateRunner.check(plan, now:now) { current, staging in
+            try UpdateRunner.checkBasic(home:home, store:store, installed:installed, now:now, agent:helper) { staging in
                 fetches += 1
-                precondition(current == store.app)
                 guard candidate else { return nil }
-                // Feed verification is tested separately. Copy a pristine candidate
-                // into the actual private staging directory as a verified download.
                 let copy = staging.appendingPathComponent(app.lastPathComponent, isDirectory:true)
                 try fm.copyItem(at:app, to:copy)
                 return copy
@@ -397,20 +403,26 @@ func runPlanTest() throws {
         }
     }
 
-    // Make only the test home's installed manifest and updater report a prior
-    // version. The signed candidate and the test's input archive stay untouched.
-    func simulatePreviousRelease() throws {
-        let config = try String(contentsOf:manifest, encoding:.utf8)
-        let old = config.replacingOccurrences(of:"version = \"\(plan.version)", with:"version = \"\(oldVersion)")
-        precondition(old != config)
-        try old.write(to:manifest, atomically:true, encoding:.utf8)
+    // A legacy job held a complete installer. Only change an inert fixture.
+    func seedLegacy() throws {
+        try fm.createDirectory(at:store.directory,withIntermediateDirectories:true)
+        try Data(UpdateStore.label.utf8).write(to:store.directory.appendingPathComponent(".coffee-updater"))
+        try fm.copyItem(at:app,to:store.app)
         let info = store.app.appendingPathComponent("Contents/Info.plist")
         var settings = try PropertyListSerialization.propertyList(from:Data(contentsOf:info),format:nil) as! [String:Any]
-        settings["CFBundleShortVersionString"] = oldVersion
-        settings["CFBundleVersion"] = "4"
-        try PropertyListSerialization.data(fromPropertyList:settings, format:.xml, options:0).write(to:info,options:.atomic)
-        let build = try ReleaseFeed.Build(app:store.app)
-        precondition(build.version == older && build.number == 4)
+        settings["CFBundleShortVersionString"] = old.version.text
+        settings["CFBundleVersion"] = String(old.number)
+        try PropertyListSerialization.data(fromPropertyList:settings,format:.xml,options:0).write(to:info,options:.atomic)
+        let launch: [String:Any] = ["Label":UpdateStore.label, "ProgramArguments":[
+            store.app.appendingPathComponent("Contents/MacOS/CoffeeInstaller").path, "--check-for-updates"
+        ], "RunAtLoad":true,"StartInterval":3600]
+        try fm.createDirectory(at:store.legacyPlist.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try PropertyListSerialization.data(fromPropertyList:launch,format:.xml,options:0).write(to:store.legacyPlist)
+        legacy.start()
+        let previous = try readPlan()
+        precondition(previous.updater.legacyEnabled && previous.updatesEnabled)
+        requireFailure { try SetupCommand(arguments:["--setup","--helper","on","--updates","on"]).apply(to:previous) }
+        precondition(previous.updater.legacyEnabled && legacy.active)
     }
 
     try verify(helper:false, updates:false)
@@ -452,15 +464,19 @@ func runPlanTest() throws {
     var attempted = false
     requireFailure {
         try plan.withLock {
-            try UpdateRunner.check(plan, now:day.addingTimeInterval(-3_600)) { _,_ in
+            try UpdateRunner.checkBasic(home:home, store:store, installed:latest, now:day.addingTimeInterval(-3_600), agent:helper) { _ in
                 attempted = true
                 throw ReleaseFeed.Failure.transfer
             }
         }
     }
     precondition(attempted && !fm.fileExists(atPath:store.lastCheck.path))
-    try simulatePreviousRelease()
-    try check(day, candidate:true)
+    let prior = String(decoding:basicConfig, as:UTF8.self).replacingOccurrences(of:plan.version,with:old.version.text)
+    try prior.write(to:manifest,atomically:true,encoding:.utf8)
+    try Data("old fixture worker".utf8).write(to:store.worker)
+    try check(day)
+    precondition(fetches == 0 && !fm.fileExists(atPath:store.lastCheck.path))
+    try check(day, installed:old, candidate:true)
     try verify(helper:false, updates:true)
     precondition(fetches == 1 && helper.starts == 0 && updates.starts == 1 && updates.stops == 0)
     try check(day.addingTimeInterval(3_600))
@@ -469,81 +485,68 @@ func runPlanTest() throws {
     day = day.addingTimeInterval(86_400)
     try check(day)
     precondition(fetches == 2)
+    helper.failNext = true
+    requireFailure { try plan.apply(helper:true, updates:true) }
+    try verify(helper:false, updates:true)
+    precondition(updates.starts == 2 && updates.stops == 1)
     try plan.apply(helper:false, updates:false)
     try verify(helper:false, updates:false)
     day = day.addingTimeInterval(86_400)
     try check(day, candidate:true)
-    precondition(fetches == 2 && updates.stops == 1)
-    print("GitHub Basic, independent updates, staged Basic upgrade, daily gate and opt-out passed.")
+    precondition(fetches == 2 && updates.stops == 2 && !fm.fileExists(atPath:store.lastCheck.path))
+    print("Basic worker upgrade, failed check retry, daily gate, rollback and opt-out passed.")
 
-    try plan.apply(helper:true, updates:false)
-    try verify(helper:true, updates:false)
-    try prefs.write(to:saved)
+    // A legacy Basic job cannot stop itself. Its replacement retires it later.
+    try seedLegacy()
+    try plan.withLock {
+        try store.configure(source:store.app,helper:false,updates:true,retiringLegacy:false) {}
+        precondition(legacy.active && updates.active && store.legacyEnabled && store.basicEnabled)
+        try store.retireLegacy()
+    }
+    try verify(helper:false, updates:true)
+    try plan.apply(helper:false,updates:false)
+    try verify(helper:false, updates:false)
+
+    try seedLegacy()
+    helper.failNext = true
+    requireFailure { try plan.apply(helper:true, updates:true) }
+    let restored = try ReleaseFeed.Build(app:store.app)
+    precondition(restored.version == old.version && restored.number == old.number)
+    precondition(legacy.active && store.legacyEnabled && plan.basicInstalled && !updates.active)
     try plan.apply(helper:true, updates:true)
     try verify(helper:true, updates:true)
+    try check(day)
+    precondition(fetches == 2)
+    print("Legacy Basic handoff, full-install migration, recovery and single update owner passed.")
+
     let baseline = try Data(contentsOf:wasm)
-    let starts = helper.starts
-    // A session can start while the fetch is in flight. Neither the race
-    // nor the next scheduled attempt while active consumes the daily check.
-    var duringFetch: LocalPair?
-    try plan.withLock {
-        try UpdateRunner.check(plan, now:day.addingTimeInterval(79_200)) { _,_ in
-            duringFetch = try startFixtureSession(plan,duration:"2s")
-            return app
-        }
-    }
-    guard let livePair = duringFetch else { fatalError("Expected a scheduled fetch") }
-    try check(day.addingTimeInterval(82_800),candidate:true)
+    try prefs.write(to:saved)
+    let livePair = try startFixtureSession(plan,duration:"2s")
+    requireFailure { try plan.apply(helper:false, updates:true) }
     requireFailure { try livePair.reserveIdle() }
-    precondition(fetches == 2 && starts == helper.starts && !fm.fileExists(atPath:store.lastCheck.path))
+    let stillActive = try livePair.managed()
+    precondition(stillActive && store.helperEnabled && !updates.active)
     Thread.sleep(forTimeInterval:2.1)
-    print("Active session deferred update without contacting the feed.")
-    try simulatePreviousRelease()
-    day = day.addingTimeInterval(86_400)
-    try check(day, candidate:true)
-    try verify(helper:true, updates:true)
+    try plan.apply(helper:true, updates:false)
+    try verify(helper:true, updates:false)
     let paired = try Data(contentsOf:wasm)
-    precondition(fetches == 3 && helper.starts == starts + 1 && paired == baseline)
-    precondition(updates.starts == 2 && updates.stops == 1)
-    // A same-version download must not restart the helper.
-    day = day.addingTimeInterval(86_400)
-    try check(day, candidate:true)
-    precondition(fetches == 4 && helper.starts == starts + 1)
-
-    try simulatePreviousRelease()
-    let previous = try Data(contentsOf:manifest)
-    helper.failNext = true
-    day = day.addingTimeInterval(86_400)
-    requireFailure { try check(day, candidate:true) }
-    let restored = try ReleaseFeed.Build(app:store.app)
-    let restoredConfig = try Data(contentsOf:manifest)
-    let restoredWasm = try Data(contentsOf:wasm)
-    let restoredService = try plan.core.verifyIdle()
-    precondition(restored.version == older && restoredConfig == previous && restoredWasm == baseline)
-    precondition(restoredService && helper.starts == starts + 2 && updates.active && plan.updatesEnabled)
-    precondition(fetches == 5)
-    try check(day.addingTimeInterval(3_600), candidate:true)
-    precondition(fetches == 6)
-    day = day.addingTimeInterval(86_400)
-    try check(day, candidate:true)
+    precondition(paired == baseline)
+    try plan.apply(helper:true, updates:true)
     try verify(helper:true, updates:true)
-    precondition(fetches == 6)
-    print("Staged helper upgrade, paired files, same-version skip, rollback and next-hour recovery passed.")
-
     try plan.apply(helper:false, updates:true)
     try verify(helper:false, updates:true)
     let retained = try Data(contentsOf:saved)
     precondition(retained == prefs && helper.process == nil)
     try fm.removeItem(at:target)
     try check(day.addingTimeInterval(86_400),candidate:true)
-    precondition(fetches == 6 && !fm.fileExists(atPath:target.path))
+    precondition(fetches == 2 && !fm.fileExists(atPath:target.path))
     try plan.removeAll()
     let removed = try readPlan()
     precondition(!removed.core.installed && !removed.updatesEnabled && !updates.active && !fm.fileExists(atPath:target.path))
     let kept = try Data(contentsOf:saved)
     precondition(kept == prefs && !fm.fileExists(atPath:store.directory.path))
     try check(day.addingTimeInterval(86_400))
-    precondition(fetches == 6)
+    precondition(fetches == 2)
     print("Helper opt-out retained updates, Basic transition, removal and schedule preservation passed.")
 }
 do {
