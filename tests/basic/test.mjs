@@ -26,10 +26,10 @@ function readManifest(){
   return manifest;
 }
 
-test('Basic package contains just two commands, a setup-only widget and two narrow capabilities',()=>{
+test('Basic package contains just two commands, a setup-only widget and a single HTTPS host',()=>{
   const {capabilities,commands,widgets,...meta}=readManifest();
-  assert.deepEqual(meta,{schema:2,abi:1,slug:'coffee',title:'Coffee',version:'1.6.1',icon:'mug',tint:'amber',wasm:'plugin.wasm'});
-  assert.deepEqual(capabilities,{open:['switchblade://','https://'],store:true});
+  assert.deepEqual(meta,{schema:2,abi:1,slug:'coffee',title:'Coffee',version:'1.7.0',icon:'mug',tint:'amber',wasm:'plugin.wasm'});
+  assert.deepEqual(capabilities,{http:['api.github.com'],open:['switchblade://','https://'],store:true});
   assert.deepEqual(commands.map(({keywords,...command})=>command),[
     {name:'status',title:'Coffee',mode:'view'},
     {name:'toggle',title:'Toggle Caffeinate',mode:'no-view'}
@@ -82,8 +82,8 @@ test('Continuing without the helper hides the offer across launches but keeps se
   assert.equal(c.store.size,1);assert.deepEqual(c.opened,[]);
   const next=launch('status',{store:c.store});
   assert.deepEqual(ids(next),['toggle','settings']);next.act('settings');
-  assert.deepEqual(ids(next),['helper','updates']);assert(next.view().bk);
-  next.act('helper');next.send({t:'back'});assert.deepEqual(ids(next),['helper','updates']);
+  assert.deepEqual(ids(next),['helper','check-update','updates']);assert(next.view().bk);
+  next.act('helper');next.send({t:'back'});assert.deepEqual(ids(next),['helper','check-update','updates']);
   next.send({t:'back'});assert.deepEqual(ids(next),['toggle','settings']);
   assert.deepEqual(next.calls,[20]);next.act('toggle');assert.deepEqual(next.opened,[toggle]);
 });
@@ -115,9 +115,9 @@ for(const path of ['helper','updates']){
 
 test('Filtering one page does not hide setup on the next',()=>{
   const c=launch();c.send({t:'query',q:'Settings'});assert.deepEqual(ids(c),['settings']);
-  c.act('settings');assert.deepEqual(ids(c),['helper','updates']);
+  c.act('settings');assert.deepEqual(ids(c),['helper','check-update','updates']);
   c.send({t:'query',q:'SettingsAuto'});assert.deepEqual(ids(c),['updates']);
-  c.act('updates');c.send({t:'back'});assert.deepEqual(ids(c),['helper','updates']);
+  c.act('updates');c.send({t:'back'});assert.deepEqual(ids(c),['helper','check-update','updates']);
   c.send({t:'back'});assert.deepEqual(ids(c),['toggle','helper','dismiss','settings']);
   assert.deepEqual(c.opened,[]);
 });
@@ -141,4 +141,94 @@ test('Denied store or open operations keep recovery actions available',()=>{
   c.act('helper');const failed=c.primary();
   assert.match(failed.md,/try again/);assert.equal(failed.a[0].i,'download');
   assert.deepEqual(c.opened,[]);assert.equal(c.store.size,0);
+});
+
+const latest='https://api.github.com/repos/ahmadtawakol/switchblade-coffee/releases/latest';
+const archive='Coffee-Installer-macOS.zip';
+const download=v=>'https://github.com/ahmadtawakol/switchblade-coffee/releases/download/v'+v+'/'+archive;
+function release(v){
+  return {tag_name:'v'+v,draft:false,prerelease:false,assets:[
+    {name:'plugin.wasm',state:'uploaded'},
+    {name:archive,state:'uploaded',browser_download_url:download(v)}
+  ]};
+}
+const row=(c,id)=>c.rows().find(r=>r.i===id);
+const fake=id=>({t:'action',i:id,m:id});
+
+test('The settings check is explicit, uses the host version and checks only the public feed',()=>{
+  const c=launch('status',{version:'1.9.9'});
+  c.send(fake('check-update'));c.send(fake('download-update'));
+  c.act('settings');
+  assert.equal(row(c,'check-update').t,'Check for Updates');
+  assert.match(row(c,'check-update').s,/1\.9\.9/);
+  c.send({t:'refresh',r:'user'}); c.send({t:'resume'}); c.send(fake('download-update'));
+  c.send({t:'action',i:'check-update',m:'helper'});
+  assert.deepEqual(c.calls,[20]);
+  c.send({t:'query',q:'check'});
+  assert(c.act('check-update').ld);
+  c.send(fake('check-update'));c.send(fake('download-update'));
+  assert.deepEqual(c.http,[{id:1,method:'GET',url:latest,body:0,headers:[
+    {n:'User-Agent',v:'switchblade-coffee'},{n:'Accept',v:'application/vnd.github+json'}
+  ]}]);
+  assert(!c.respond(release('1.10.0')).ld);
+  assert.match(row(c,'check-update').s,/1\.9\.9.*1\.10\.0 available/);
+  assert.match(row(c,'download-update').s,/1\.10\.0.*installer/);
+  assert.deepEqual(c.opened,[]);
+  c.act('download-update');c.send(fake('download-update'));
+  assert.deepEqual(c.opened,[download('1.10.0')]);
+  assert.match(row(c,'downloaded').s,/Update Coffee/);
+  c.act('downloaded');assert(ids(c).includes('settings'));
+  assert.equal(c.store.size,0);
+});
+
+test('Equal and older versions never offer a download, newer patch and major versions do',()=>{
+  const c=launch();
+  c.act('settings');
+  for(const v of ['1.7.1','1.7.0','1.6.99','2.0.0','0.20.0']){
+    c.act('check-update'); assert(!row(c,'download-update'));
+    c.respond(release(v));
+    if(v==='1.7.1'||v==='2.0.0') assert(row(c,'download-update'));
+    else {
+      assert.match(row(c,'check-update').s,/1\.7\.0.*Up to date/);
+      assert(!row(c,'download-update'));c.send(fake('download-update'));
+    }
+    assert.deepEqual(c.opened,[]);
+  }
+});
+
+test('Malformed, unstable and mismatched release assets cannot trigger a download',()=>{
+  const valid=release('2.0.0'), asset=valid.assets[1];
+  for(const bad of ['{',{},' '.repeat(262145),{...valid,prerelease:true},{...valid,draft:true},
+    {...valid,tag_name:'2.0.0'},release('2'),release('02.0.0'),release('2.0.0-beta'),release('2.0.0/evil'),
+    {...valid,assets:[]},{...valid,assets:[asset,asset]},
+    {...valid,assets:[{...asset,state:'new'}]},
+    {...valid,assets:[{...asset,browser_download_url:'https://example.org/'+archive}]}]){
+    const c=launch();c.act('settings');c.act('check-update');c.respond(bad);
+    assert.match(row(c,'notice').t,/verify/);assert(!row(c,'download-update'));
+    c.send(fake('download-update'));assert.deepEqual(c.opened,[]);
+  }
+});
+
+test('Cancel on exit and ignore stale responses, including after starting another check',()=>{
+  const c=launch();c.act('settings');c.act('check-update');
+  c.send({t:'back'});c.act('settings');c.act('check-update');
+  c.respond(release('2.0.0'),200,1);
+  assert(c.view().ld);assert(!row(c,'download-update'));
+  c.send({t:'suspend'});c.send({t:'resume'});c.respond(release('2.0.0'));
+  assert(!row(c,'download-update'));assert(!c.view().ld);
+  c.act('check-update');c.act('updates');c.respond(release('2.0.0'));
+  assert.deepEqual(c.canceled,[1,2,3]);assert.equal(c.view().t,'detail');
+  assert.deepEqual(c.opened,[]);
+});
+
+test('Network and browser failures leave a retry path and never change preferences',()=>{
+  const denied=launch('status',{deny:[1]});denied.act('settings');denied.act('check-update');
+  assert.match(row(denied,'notice').t,/Try again/);
+  const c=launch('status',{deny:[40]});c.act('settings');c.act('check-update');
+  c.send({t:'hdone',i:1,err:{k:'network'}});
+  assert.match(row(c,'notice').t,/Try again/);
+  c.act('check-update');c.respond({},429);assert.match(row(c,'notice').t,/limit/);
+  c.act('check-update');c.respond(release('2.0.0'));assert(!row(c,'notice'));
+  c.act('download-update');assert.match(row(c,'notice').t,/download/);
+  assert(row(c,'download-update'));assert.equal(c.store.size,0);assert.deepEqual(c.opened,[]);
 });

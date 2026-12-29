@@ -35,7 +35,7 @@ cp -X docs/PRIVACY.md "$resources/"
 /usr/bin/xcrun swift scripts/installer-icon.swift "$build/Coffee.iconset"
 /usr/bin/iconutil -c icns -o "$resources/Coffee.icns" "$build/Coffee.iconset"
 flags=(-swift-version 5 -target arm64-apple-macosx15.0 -O -warnings-as-errors -file-prefix-map "$root=.")
-/usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" helper/*.swift -o "$helper"
+/usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" helper/*.swift installer/ReleaseFeed.swift -o "$helper"
 /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -parse-as-library installer/*.swift -o "$contents/MacOS/CoffeeInstaller"
 /usr/bin/codesign --force --options runtime "$clock" --sign "$identity" --identifier com.ahmadtawakol.switchblade-coffee.helper "$helper"
 /usr/bin/codesign --force --options runtime "$clock" --sign "$identity" "$app"

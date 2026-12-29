@@ -28,7 +28,7 @@ marker = ".switchblade-coffee"
 sentinel = b"COFFEE_LOCAL_KEY_" + b"X" * 47
 endpoint = b"127.0.0.1:56631"
 sources = ["Engine.swift", "Menu.swift", "Watch.swift", "Mug.swift", "WidgetClick.swift",
-           "Switchblade.swift", "main.swift"]
+           "Switchblade.swift", "ManualUpdates.swift", "../installer/ReleaseFeed.swift", "main.swift"]
 launchctl = "/bin/launchctl"
 
 

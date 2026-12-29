@@ -5,7 +5,7 @@ import Darwin
 // A narrow bridge for the sandboxed Switchblade widget. Only the local, per-user
 // plugin knows the installation key. Never interpret input as a shell command.
 private let reads: Set<String> = ["status", "apps", "schedules", "blockers", "settings"]
-private let writes: Set<String> = ["reserve-update","start","stop","toggle","widget","for","until","while","schedule",
+private let writes: Set<String> = ["check-update","install-update","reserve-update","start","stop","toggle","widget","for","until","while","schedule",
                                    "pause","resume","delete","options","limit","adapter","ignore-ac","menu-on","menu-off"]
 let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
 let key = try String(contentsOf: directory.appendingPathComponent("local.key"), encoding:.utf8)
@@ -39,6 +39,8 @@ let mug = CoffeeMug(directory: FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent(".config/switchblade/extensions/coffee", isDirectory:true),
     didChange: Switchblade.refreshVisibleCatalog)
 let watch = StatusWatch()
+let updates = ManualUpdates(executable:directory.appendingPathComponent("CoffeeHelper"),
+                            home:FileManager.default.homeDirectoryForCurrentUser)
 private var reservedUntil: TimeInterval = 0
 private var reserved: Bool { ProcessInfo.processInfo.systemUptime < reservedUntil }
 private var lastReply: [String:String] = [:]
@@ -87,7 +89,11 @@ var keepAwakeCheck: Timer?
         return paused
     }
     var result: [String:String]
-    if op == "reserve-update" {
+    if op == "check-update" || op == "install-update" {
+        result = engine.handle("settings", "")
+        if op == "check-update" && arg.isEmpty { updates.check() }
+        if op == "install-update" { updates.install(arg) { reserved || engine.hasSession } }
+    } else if op == "reserve-update" {
         result = engine.handle("status", "")
         if result["managed"] == "off" {
             reservedUntil = ProcessInfo.processInfo.systemUptime + 12
@@ -106,7 +112,10 @@ var keepAwakeCheck: Timer?
             result["rows"] = engine.handle("schedules", "")["rows"] ?? ""
         }
     }
-    result["version"] = "1.6.1"
+    if op == "settings" || op == "check-update" || op == "install-update" {
+        result.merge(updates.fields(busy:engine.hasSession)) { _, updated in updated }
+    }
+    result["version"] = ManualUpdates.version
     result["menu"] = menuEnabled ? "on" : "off"
     display(result)
     return result

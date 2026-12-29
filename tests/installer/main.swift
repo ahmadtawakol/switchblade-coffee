@@ -55,7 +55,7 @@ func runTest() throws {
         try? fm.removeItem(at: home)
     }
     let contents = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Contents")
-    let version = "1.6.1"
+    let version = "1.7.0"
     let sb = URL(fileURLWithPath: "/Applications/Switchblade.app/Contents/MacOS/switchblade")
     let setup = try CoffeeInstaller(home:home, contents:contents, version:version, switchblade:sb, agent:agent)
     let plugin = setup.target.appendingPathComponent("plugin.wasm")
@@ -339,7 +339,7 @@ func runPlanTest() throws {
     let store = plan.updater
     let saved = plan.core.folder.appendingPathComponent("schedule.json")
     let prefs = Data(#"{"flags":"di","days":{"Mon":{"from":540,"to":600,"paused":true}}}"#.utf8)
-    let oldVersion = "1.6.0"
+    let oldVersion = "1.6.1"
     let latest = try ReleaseFeed.Version(plan.version)
     let older = try ReleaseFeed.Version(oldVersion)
     precondition(latest > older)
@@ -407,17 +407,58 @@ func runPlanTest() throws {
         let info = store.app.appendingPathComponent("Contents/Info.plist")
         var settings = try PropertyListSerialization.propertyList(from:Data(contentsOf:info),format:nil) as! [String:Any]
         settings["CFBundleShortVersionString"] = oldVersion
-        settings["CFBundleVersion"] = "2"
+        settings["CFBundleVersion"] = "3"
         try PropertyListSerialization.data(fromPropertyList:settings, format:.xml, options:0).write(to:info,options:.atomic)
         let build = try ReleaseFeed.Build(app:store.app)
-        precondition(build.version == older && build.number == 2)
+        precondition(build.version == older && build.number == 3)
     }
 
     try verify(helper:false, updates:false)
     try check(day)
     precondition(fetches == 0 && helper.starts == 0 && updates.starts == 0)
+
+    // RunAtLoad can fire before setup has finished. It must wait to read
+    // the profile, and a longer lock holder must cause a clean deferral.
+    let started = DispatchSemaphore(value:0)
+    let finished = DispatchSemaphore(value:0)
+    let entered = DispatchSemaphore(value:0)
+    try plan.withLock {
+        requireFailure { try plan.withLock { fatalError("Concurrent manual setup") } }
+        let deferred = UpdateRunner.scheduled(home:home, wait:0.02) {
+            fatalError("Scheduled updater ignored another installation")
+        }
+        precondition(deferred == 0 && !fm.fileExists(atPath:store.lastCheck.path))
+        DispatchQueue.global().async {
+            started.signal()
+            let result = UpdateRunner.scheduled(home:home, wait:2) {
+                entered.signal()
+            }
+            precondition(result == 0)
+            finished.signal()
+        }
+        precondition(started.wait(timeout:.now()+1) == .success)
+        precondition(entered.wait(timeout:.now()+0.1) == .timedOut)
+    }
+    precondition(finished.wait(timeout:.now()+3) == .success)
+    precondition(entered.wait(timeout:.now()) == .success)
+    print("First-run setup lock wait, bounded deferral and manual exclusion passed.")
+
     try plan.apply(helper:false, updates:true)
     try verify(helper:false, updates:true)
+    updates.active = false
+    try check(day)
+    precondition(fetches == 0 && !fm.fileExists(atPath:store.lastCheck.path))
+    updates.active = true
+    var attempted = false
+    requireFailure {
+        try plan.withLock {
+            try UpdateRunner.check(plan, now:day.addingTimeInterval(-3_600)) { _,_ in
+                attempted = true
+                throw ReleaseFeed.Failure.transfer
+            }
+        }
+    }
+    precondition(attempted && !fm.fileExists(atPath:store.lastCheck.path))
     try simulatePreviousRelease()
     try check(day, candidate:true)
     try verify(helper:false, updates:true)
@@ -442,11 +483,19 @@ func runPlanTest() throws {
     try verify(helper:true, updates:true)
     let baseline = try Data(contentsOf:wasm)
     let starts = helper.starts
-    // An active session skips the check before any network request or stop.
-    let livePair = try startFixtureSession(plan,duration:"2s")
-    requireFailure { try check(day.addingTimeInterval(86_400),candidate:true) }
+    // A session can start while the fetch is in flight. Neither the race
+    // nor the next scheduled attempt while active consumes the daily check.
+    var duringFetch: LocalPair?
+    try plan.withLock {
+        try UpdateRunner.check(plan, now:day.addingTimeInterval(79_200)) { _,_ in
+            duringFetch = try startFixtureSession(plan,duration:"2s")
+            return app
+        }
+    }
+    guard let livePair = duringFetch else { fatalError("Expected a scheduled fetch") }
+    try check(day.addingTimeInterval(82_800),candidate:true)
     requireFailure { try livePair.reserveIdle() }
-    precondition(fetches == 2 && starts == helper.starts)
+    precondition(fetches == 2 && starts == helper.starts && !fm.fileExists(atPath:store.lastCheck.path))
     Thread.sleep(forTimeInterval:2.1)
     print("Active session deferred update without contacting the feed.")
     try simulatePreviousRelease()
@@ -472,13 +521,14 @@ func runPlanTest() throws {
     let restoredService = try plan.core.verifyIdle()
     precondition(restored.version == older && restoredConfig == previous && restoredWasm == baseline)
     precondition(restoredService && helper.starts == starts + 2 && updates.active && plan.updatesEnabled)
-    try check(day.addingTimeInterval(3_600), candidate:true)
     precondition(fetches == 5)
+    try check(day.addingTimeInterval(3_600), candidate:true)
+    precondition(fetches == 6)
     day = day.addingTimeInterval(86_400)
     try check(day, candidate:true)
     try verify(helper:true, updates:true)
     precondition(fetches == 6)
-    print("Staged helper upgrade, paired files, same-version skip, rollback and next-day recovery passed.")
+    print("Staged helper upgrade, paired files, same-version skip, rollback and next-hour recovery passed.")
 
     try plan.apply(helper:false, updates:true)
     try verify(helper:false, updates:true)

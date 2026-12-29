@@ -15,3 +15,5 @@ swiftc -swift-version 5 -O helper/Mug.swift tests/mug/main.swift -o "$temp_dir/m
 "$temp_dir/mug"
 swiftc -swift-version 5 -O helper/WidgetClick.swift tests/widget/main.swift -o "$temp_dir/widget"
 "$temp_dir/widget"
+swiftc -swift-version 5 -O -warnings-as-errors helper/ManualUpdates.swift installer/ReleaseFeed.swift tests/manual/main.swift -o "$temp_dir/manual"
+"$temp_dir/manual"

@@ -8,6 +8,7 @@ struct CoffeeInstallerApp: App {
     init() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments == ["--check-for-updates"] { exit(UpdateRunner.run()) }
+        if arguments.first == "--apply-update" { exit(SettingsUpdate.run(arguments)) }
         if arguments.first?.hasPrefix("--") == true {
             exit(SetupCommand.run(arguments))
         }

@@ -5,8 +5,13 @@ namespace coffee
 priv const TOGGLE_URL: str = "switchblade://command/keep_awake"
 priv const INSTALLER_URL: str = "https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip"
 priv const DISMISSED: str = "basic.helper.dismissed"
+priv const LATEST: str = "https://api.github.com/repos/ahmadtawakol/switchblade-coffee/releases/latest"
 
 pub struct State {
+    pub version: str = ""
+    pub pending: Option<plugin.ReqId> = .None
+    pub available: str = ""
+    pub checked: bool = false
     pub page: str = "inactive"
     pub dismissed: bool = false
     pub from_settings: bool = false
@@ -15,6 +20,31 @@ pub struct State {
     pub raw_query: str = ""
     pub prefix: str = ""
     pub query: str = ""
+}
+
+pub fn init(ctx: plugin.InitContext) -> State needs { plugin.Http, plugin.Shell, plugin.Store } {
+    let s = State { version: ctx.plugin.version.clone() }
+    on(mut s, .Launch { trigger: ctx.trigger.clone(), selection: .None, now_ms: ctx.now_ms })
+    s
+}
+
+priv fn cancel_check(mut s: State) needs { plugin.Http } {
+    if s.pending is .Some(id) {
+        plugin.Http.cancel(id)
+        s.pending = .None
+    }
+}
+
+priv fn check(mut s: State) needs { plugin.Http } {
+    if s.pending is .Some { return }
+    s.error = ""
+    s.checked = false
+    s.sent = false
+    s.available = ""
+    match try plugin.Http.get(LATEST, headers: [("User-Agent", "switchblade-coffee"), ("Accept", "application/vnd.github+json")]) {
+        .Ok(id) => s.pending = .Some(id)
+        .Err(_) => s.error = "Couldn’t check for updates. Try again."
+    }
 }
 
 priv fn navigate(mut s: State, page: str) {
@@ -34,7 +64,7 @@ priv fn back(mut s: State) {
     }
 }
 
-priv fn act(mut s: State, id: str, item: str) needs { plugin.Shell, plugin.Store } {
+priv fn act(mut s: State, id: str, item: str) needs { plugin.Http, plugin.Shell, plugin.Store } {
     let home = s.page == "home"
     let settings = s.page == "settings"
     if s.page == "helper" || s.page == "updates" {
@@ -51,6 +81,13 @@ priv fn act(mut s: State, id: str, item: str) needs { plugin.Shell, plugin.Store
     }
     if id != item || (!home && !settings) { return }
     if id == "notice" { s.error = "" }
+    else if settings && id == "check-update" { check(mut s) }
+    else if settings && id == "download-update" && !s.available.is_empty() && !s.sent {
+        match try plugin.Shell.open(release_url(s.available)) {
+            .Ok(_) => { s.sent = true; s.error = "" }
+            .Err(_) => s.error = "Couldn’t open the download. Try again."
+        }
+    } else if settings && id == "downloaded" && s.sent { back(mut s) }
     else if home && id == "toggle" {
         match try plugin.Shell.open(TOGGLE_URL) {
             .Ok(_) => s.error = ""
@@ -66,12 +103,13 @@ priv fn act(mut s: State, id: str, item: str) needs { plugin.Shell, plugin.Store
             .Err(_) => s.error = "Couldn’t save your choice"
         }
     } else if (id == "helper" && (settings || !s.dismissed)) || (id == "updates" && settings) {
+        cancel_check(mut s)
         s.from_settings = settings
         navigate(mut s, id)
     }
 }
 
-pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Shell, plugin.Store } {
+pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Http, plugin.Shell, plugin.Store } {
     match ev {
         .Launch { trigger, .. } => {
             if s.page != "inactive" { return }
@@ -94,7 +132,22 @@ pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Shell, plugin.Store } {
             }
         }
         .Action { id, item_id } => act(mut s, id, item_id)
-        .Back => back(mut s)
+        .Back => { cancel_check(mut s); back(mut s) }
+        .Suspend => cancel_check(mut s)
+        .HttpDone { id, result } => {
+            if s.page != "settings" || s.pending != .Some(id) { return }
+            s.pending = .None
+            match result {
+                .Ok(response) if response.status == 200 => {
+                    if newer_release(response.body, s.version) is .Some(version) {
+                        s.available = version.clone()
+                        s.checked = true
+                    } else { s.error = "Couldn’t verify the GitHub release. Try again." }
+                }
+                .Ok(response) if response.status == 403 || response.status == 429 => s.error = "GitHub limit reached. Try again later."
+                _ => s.error = "Couldn’t check for updates. Try again."
+            }
+        }
         .Query { text, composing } => if !composing {
             s.raw_query = text.clone()
             if !text.starts_with(s.prefix) { s.prefix = "" }
@@ -119,6 +172,18 @@ priv fn controls(s: State) -> plugin.View {
         items.push(row("helper", "Install Optional Helper…", "Add timers, schedules, live status and a menu bar icon", "arrow.down.circle", "Review Setup"))
     }
     if settings {
+        let title = if s.pending is .Some { "Checking for Updates…" } else { "Check for Updates" }
+        let note = if s.checked && s.available.is_empty() { "Version ${s.version} · Up to date" }
+            else if !s.available.is_empty() { "Installed ${s.version} · ${s.available} available" }
+            else { "Installed version ${s.version}" }
+        items.push(row("check-update", title, note, "arrow.clockwise", "Check for Updates"))
+        if !s.available.is_empty() {
+            if s.sent {
+                items.push(row("downloaded", "Finish in Coffee Installer", "Unzip, open the app and choose Update Coffee", "arrow.down.circle", "Back"))
+            } else {
+                items.push(row("download-update", "Download Update…", "Version ${s.available} · Open the installer to finish", "arrow.down.circle", "Download Update"))
+            }
+        }
         items.push(row("updates", "Automatic Updates…", "Choose periodic update checks with or without the helper", "arrow.clockwise", "Review Options"))
     } else {
         if !s.dismissed {
@@ -128,13 +193,14 @@ priv fn controls(s: State) -> plugin.View {
     }
     let shown: Vec<plugin.ListItem> = []
     for item in items {
-        let text = std.text.lower("${item.title} ${item.subtitle}")
+        let aliases = if item.id == "download-update" || item.id == "downloaded" { "check for updates" } else { "" }
+        let text = std.text.lower("${item.title} ${item.subtitle} $aliases")
         if s.query.is_empty() || text.contains(s.query) { shown.push(item.clone()) }
     }
     if !s.error.is_empty() {
         shown.push(row("notice", s.error, "Press Return to dismiss", "exclamationmark.triangle", "Dismiss"))
     }
-    return plugin.list(items: move shown, filter: .Plugin, can_go_back: settings,
+    return plugin.list(items: move shown, filter: .Plugin, can_go_back: settings, loading: s.pending is .Some,
         placeholder: if settings { "Coffee Settings" } else { "Coffee" })
 }
 

@@ -10,7 +10,7 @@ You’ll need an Apple silicon Mac running macOS 15 or later with Switchblade in
 
 ### Install with AI
 
-For a fresh install, paste this prompt into an AI assistant that can run commands on your Mac. Coffee Basic can save its own settings and open Switchblade and HTTPS links. After you approve those permissions, the assistant will ask about Coffee Helper and Automatic Updates separately and install only what you choose. You may need to approve a macOS prompt.
+For a fresh install, paste this prompt into an AI assistant that can run commands on your Mac. Coffee Basic can save its settings, open Switchblade and HTTPS links, and contact `api.github.com` when you check for updates. After you approve those permissions, the assistant will ask about Coffee Helper and Automatic Updates separately and install only what you choose. You may need to approve a macOS prompt.
 
 ```text
 Install Coffee Basic on my Mac using the Switchblade CLI at
@@ -21,8 +21,9 @@ Install Coffee Basic on my Mac using the Switchblade CLI at
    profile is in use, Coffee is listed, or this path already exists.
    ~/.config/switchblade/extensions/coffee
 2. Run `ext install github:ahmadtawakol/switchblade-coffee` without --yes.
-   Show me the requested permissions and wait for my approval. If the
-   terminal requires --yes, rerun with that flag only after I approve.
+   Explain the requested permissions, including api.github.com for manual
+   update checks, and wait for my approval. If the terminal requires --yes,
+   rerun with that flag only after I approve.
 3. Run `ext list --json` again. Verify that Coffee and Toggle Caffeinate
    are listed before continuing.
 4. Ask me both questions and wait for my answers.
@@ -66,6 +67,7 @@ Open **Coffee** in Switchblade. Choose **Toggle Caffeinate** to use the built-in
 | Root card | Install helper to enable widget | Live state, timer and mug button |
 | Timers, app sessions and weekly schedules | Hidden | Available |
 | Sleep blockers, menu bar and battery settings | Hidden | Available |
+| Check for Updates | Download the installer | Install directly in Settings |
 | Automatic updates | Optional | Optional |
 
 ## Optional setup
@@ -93,7 +95,7 @@ Confirm your choices, then reopen the launcher. With both switches off, no nativ
 | **Caffeinate While…** | Keeps your Mac awake until the selected running app quits. |
 | **Schedule Caffeination** | Sets one interval per day. Enter `Mon,Wed,Fri`, `weekdays`, `weekends`, or `daily`, then use 24-hour start and end times. |
 | **Show Sleep Blockers** | Lists the processes that are keeping your Mac or display awake. |
-| **Coffee Settings** | Controls display and disk sleep, the menu-bar mug, battery cutoff and optional start when power is connected. |
+| **Coffee Settings** | Shows the installed version, checks for updates and controls power and menu bar preferences. |
 
 The default session keeps the Mac, display and disk awake. For a long download, choose **Coffee Settings → Mac only** to let the screen turn off. The menu-bar mug, battery cutoff and power automation start disabled.
 
@@ -101,9 +103,16 @@ A manual session takes precedence over a schedule. Stopping during a scheduled i
 
 ## Update or remove
 
-Open **Coffee Settings** to get the installer again. With automatic updates enabled, the updater keeps your selected mode. A full update replaces the plugin and helper together and preserves your local pairing and preferences. An active session defers installation. Switching off **Coffee Helper** restores Basic and removes the advanced commands. Turning off **Automatic Updates** removes the scheduled job.
+Open **Coffee Settings → Check for Updates** to see the installed version and check GitHub for a newer release. Checking never installs an update on its own.
 
-For a manual Basic-only update, repeat the GitHub command. If you use Coffee Helper, update through Coffee Installer to keep the paired files together. Running the standard GitHub install command over an advanced installation replaces its plugin with Basic.
+- **With Coffee Helper**, choose **Update to** followed by the version number. Coffee verifies the download and updates the plugin and helper together. Your pairing, preferences and automatic update choice stay intact. If a Coffee session is running, end it before installing.
+- **With Basic**, choose **Download Update…** and open Coffee Installer to finish. Switchblade’s plugin sandbox cannot replace its own files. You can also repeat the GitHub installation command for Basic.
+
+**Automatic Updates** checks daily when enabled. A busy installer or an active session defers the update. Failed checks retry on the next hourly run. Manual checks work even when automatic updates are off.
+
+If you’re upgrading from a release before 1.7.0, [download Coffee Installer](https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip) and choose **Update Coffee**. Running the GitHub install command over a helper installation replaces the paired plugin with Basic.
+
+To change options, open Coffee Installer. Switching off **Coffee Helper** restores Basic. Turning off **Automatic Updates** removes the scheduled job.
 
 For a Basic-only install with no optional jobs, run `/Applications/Switchblade.app/Contents/MacOS/switchblade ext remove coffee`. If you have enabled either option, choose **Remove Coffee…** in Coffee Installer so the jobs are removed as well. Saved schedules and power preferences survive removal.
 

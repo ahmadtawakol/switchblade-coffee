@@ -44,15 +44,17 @@ On success the command exits with zero and reports both choices after checking t
 
 ## Update checks
 
-`SetupPlan` registers a separate scheduled task only after the user requests automatic updates. The job checks eligibility at login and hourly. A private timestamp limits GitHub requests to once per 24 hours. A running Coffee session defers a check. The updater does not reinstate a manually deleted plugin or add a helper to a Basic installation.
+The scheduled updater waits up to 15 seconds for the setup lock before inspecting installed files. If setup is still running or Coffee has a managed session, the job defers without reporting an error. Only a successful check starts the 24-hour interval. The next hourly run can retry failures. Look for the `local.switchblade.coffee.updates` subsystem in Console for diagnostics.
 
-`installer/ReleaseFeed.swift` checks the current signer before contacting GitHub. The feed accepts a newer stable version and a higher bundle build, an exact release URL, a bounded ZIP, the same Developer ID team and code identifiers, and a notarized Gatekeeper assessment. It rejects ad-hoc previews. The helper grants a short idle reservation during replacement. Installation validates the paired files and checks the new helper version. Failed upgrades restore the preceding files and the previous updater.
+Manual checks bypass the daily interval. Basic can fetch public release metadata over HTTPS and open a pinned installer download. The paired plugin asks the local helper to check, then separately requests installation of the exact offered version. Refreshes read local state only. The helper uses Launch Services to start the verified installer independently of the helper process it replaces.
+
+`installer/ReleaseFeed.swift` checks a stable tag, a higher version and build, the expected download URL, a bounded ZIP, both Developer ID signatures, the signing team and a notarized Gatekeeper assessment. The installer rechecks the pairing and update settings under the setup lock. The helper grants a short idle reservation during replacement. Installation validates the paired files and checks the new helper version. Failed upgrades restore the preceding files and updater.
 
 Tests use local releases and mock launchd registration. They exercise all four configuration choices, an active-session deferral, signed-release policy checks, simulated upgrades and rollback. Use a clean Mac account for a production Gatekeeper and login check.
 
 ## Prepare a public release
 
-1. Set the same release version in both plugin manifests, the installer, the helper and the tests. Increment CFBundleVersion. Check the GitHub owner, repository, tag and asset name. Start with a clean checkout and run all local build and test steps.
+1. Set the same release version in both plugin manifests, the installer, the helper and the tests. Increment CFBundleVersion and match it in `helper/ManualUpdates.swift`. Check the GitHub owner, repository, tag and asset name. Start with a clean checkout and run all local build and test steps.
 2. Set `COFFEE_SIGN_IDENTITY` to the full Developer ID Application identity. Run `bash scripts/build-installer.sh release`. The script signs the nested helper first, then signs the outer app with the hardened runtime and secure timestamps. It does not upload anything.
 3. Verify the signed ZIP with `bash scripts/test-installer.sh dist/release/Coffee-Installer-for-notarization.zip`. With the publisher’s approval, submit that archive to Apple using `asc notarization submit --file dist/release/Coffee-Installer-for-notarization.zip --wait` or Apple’s notarytool. Review the result before continuing.
 4. After Apple accepts the submission, run `bash scripts/finalize-release.sh`. This contacts Apple to staple the ticket, verifies Gatekeeper assessment, repacks the ticketed app and generates checksums. Test a quarantined download in a clean Mac account with actual login-item registration, upgrade and removal.

@@ -41,15 +41,23 @@ function decode(b){
 export const binary = readFileSync(new URL('../../basic/plugin.wasm',import.meta.url));
 const wasm=new WebAssembly.Module(binary);
 
-export function launch(name='status', {type='cmd', arg='', store=new Map(), deny=[]}={}){
+export function launch(name='status', {type='cmd', arg='', store=new Map(), deny=[], version='1.7.0'}={}){
   let input,reply,output,pure=false;
-  const opened=[],calls=[];
+  const opened=[],calls=[],http=[],canceled=[];
   const mem=(p,n)=>Buffer.from(api.memory.buffer,p,n);
   const copy=(p,n,src)=>{assert.equal(src.length,n);return src.copy(mem(p,n));};
   function host(op,m){
     calls.push(op);
     if(deny.includes(op))return {t:'err',e:{k:'denied'}};
     switch(op){
+      case 1: {
+        const id=http.length+1;
+        http.push({id,method:m.m??'GET',url:m.u,headers:m.h??[],body:m.b?.length??0});
+        return {t:'req',i:id};
+      }
+      case 2:
+        canceled.push(m.i);
+        return {t:'ok'};
       case 20: // Read key
         return store.has(m.k)?{t:'ob',v:store.get(m.k)}:{t:'ob'};
       case 21: // Save preference
@@ -76,7 +84,7 @@ export function launch(name='status', {type='cmd', arg='', store=new Map(), deny
   assert.equal(api.plugin_abi_version(),1);
   const tr={t:type,n:name};
   if(type==='cmd'&&arg)tr.a=arg;
-  input=encode({tr,pl:{s:'coffee',v:'1.6.1'},env:{p:'macos',th:'dark'},now:1780000000000,mono:100});
+  input=encode({tr,pl:{s:'coffee',v:version},env:{p:'macos',th:'dark'},now:1780000000000,mono:100});
   const handle=api.plugin_init(input.length);
   assert(handle!==0n,output?.toString());
   function view(){
@@ -103,5 +111,8 @@ export function launch(name='status', {type='cmd', arg='', store=new Map(), deny
     assert.equal(detail.t,'detail');
     return send({t:'action',i:detail.a[0].i});
   }
-  return {calls,opened,store,view,send,rows,act,primary};
+  function respond(json,status=200,id=http.at(-1).id){
+    return send({t:'hdone',i:id,ok:{s:status,b:Buffer.from(typeof json==='string'?json:JSON.stringify(json))}});
+  }
+  return {calls,opened,store,view,send,rows,act,primary,http,canceled,respond};
 }

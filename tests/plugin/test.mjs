@@ -109,7 +109,7 @@ test('Status requests are idempotent, start and stop explicit, external state di
 });
 test('Ordinary Toggle is a one-shot no-view command with no widget argument',()=>{
   const manifest=readFileSync(new URL('../../plugin/switchblade.toml',import.meta.url),'utf8');
-  assert.match(manifest,/^version = "1\.6\.1\+off"$/m);
+  assert.match(manifest,/^version = "1\.7\.0\+off"$/m);
   const toggle=manifest.split('[[commands]]').find(entry=>/^name = "toggle"$/m.test(entry));
   assert.match(toggle,/^mode = "no-view"$/m);
   const c=launch('toggle');
@@ -271,7 +271,7 @@ test('Mug is outlined when off, filled when on, and alert states keep their mean
 
 test('The root widget acknowledges the icon the host loaded, independently of the requested state',()=>{
   for(const [suffix, symbol, fixture] of [['off','mug',on],['on','mug.fill',off]]){
-    const c=launch('status','widget','1.6.1+'+suffix);
+    const c=launch('status','widget','1.7.0+'+suffix);
     assert.deepEqual(c.icons,[symbol]);
     c.respond({...fixture,watch:'1.2'});
     assert.deepEqual(c.icons,[symbol]);
@@ -290,4 +290,176 @@ test('No response hides advanced options and exposes a safe standalone toggle un
   c.respond(off);assert(c.item('for'));
   c.act('settings');c.respond(off);c.act('manage');
   assert.equal(c.opened.at(-1),'https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip');
+});
+
+// All updater requests are authenticated loopback messages in the mock ABI.
+// A check and a release install must each come from an explicit, visible row.
+const settings = {...off,version:'1.7.0',updateState:'idle',updateVersion:'',updateMessage:'',automaticUpdates:'off'};
+const available = {...settings,updateState:'available',updateVersion:'1.10.0'};
+const checking = {...settings,updateState:'checking'};
+const installing = {...available,updateState:'installing'};
+function openSettings(reply=settings, version='1.7.0+off') {
+  const c=launch('settings','cmd',version);
+  request(c,'GET','settings');
+  c.respond(reply);
+  return c;
+}
+const posts=c=>c.http.filter(r=>r.method==='POST').map(r=>[r.url.split('/').at(-1),r.body]);
+const forge=(c,id,item=id)=>c.send({t:'action',i:id,m:item});
+const dropped=c=>c.send({t:'hdone',i:c.http.at(-1).id,err:{k:'network'}});
+
+test('Full settings display the helper version and automatic setting, with a suffix-free plugin fallback',()=>{
+  for(const [reply,version] of [[off,'1.7.0'],[settings,'1.7.0'],[{...settings,version:'1.7.2+on'},'1.7.2']]){
+    const c=openSettings(reply,'1.7.0+on');
+    assert.equal(c.item('check-update').t,'Check for Updates');
+    assert.equal(c.item('check-update').ac,'Installed '+version);
+    assert(!c.rows().some(r=>r.i==='install-update'));
+    c.send(tick);assert.equal(c.http.length,1);
+    c.send({t:'refresh',r:'user'});request(c,'GET','settings');
+    c.respond({...settings,automaticUpdates:'on'});
+    assert.match(c.item('manage').s,/on$/);
+    c.send({t:'refresh',r:'poll'});request(c,'GET','settings');
+    c.respond(settings);assert.match(c.item('manage').s,/off$/);
+    assert.deepEqual(posts(c),[]);
+    for(const id of ['menu-on','limit','ignore-ac','adapter','dmi','di','i','mi'])assert(c.item(id));
+  }
+});
+
+test('Check requires an explicit action, polls settings, and stops at up to date',()=>{
+  const c=openSettings();
+  const busy=c.act('check-update');
+  request(c,'POST','check-update');
+  assert(busy.ld);assert.match(c.item('check-update').t,/Checking/);
+  forge(c,'check-update');forge(c,'install-update');c.send(tick);
+  assert.equal(c.http.length,2);
+  c.respond({...checking,updateMessage:'Contacting GitHub…'});
+  assert.equal(c.item('check-update').s,'Contacting GitHub…');
+  assert(c.view().ld);assert(!c.item('check-update').a);
+  forge(c,'check-update');c.send(tick);request(c,'GET','settings');
+  c.send(tick);assert.equal(c.http.length,3);
+  c.respond({...settings,updateState:'current'});
+  assert.match(c.item('check-update').s,/up to date/);assert(!c.view().ld);
+  c.send(tick);forge(c,'install-update');
+  assert.equal(c.http.length,3);
+  assert.deepEqual(posts(c),[['check-update','']]);
+});
+
+test('Available release is a separate action with the exact target and success result',()=>{
+  const c=openSettings();
+  c.send({t:'query',q:'check for'});assert.equal(c.rows().length,1);
+  c.act('check-update');request(c,'POST','check-update');
+  c.respond(available);
+  assert.equal(c.item('install-update').t,'Update to 1.10.0');
+  assert.equal(c.item('check-update').a[0].i,'check-update');
+  assert.equal(c.item('check-update').ac,'Installed 1.7.0');
+  c.send(tick);assert.equal(c.http.length,2);
+  const progress=c.act('install-update');assert(progress.ld);
+  assert.equal(progress.sl,'check-update');
+  request(c,'POST','install-update','1.10.0');
+  assert.match(c.item('check-update').t,/Installing/);
+  forge(c,'install-update');forge(c,'check-update');
+  c.respond({...installing,updateMessage:'Verifying signature…'});
+  assert.equal(c.item('check-update').s,'Verifying signature…');
+  c.send(tick);request(c,'GET','settings');
+  c.respond({...available,version:'1.10.0',updateState:'installed',updateMessage:'Installed successfully'});
+  assert.equal(c.item('check-update').ac,'Installed 1.10.0');
+  assert.equal(c.item('check-update').s,'Installed successfully');
+  assert(!c.rows().some(r=>r.i==='install-update'));
+  c.send(tick);assert.equal(c.http.length,4);
+  assert.deepEqual(posts(c),[['check-update',''],['install-update','1.10.0']]);
+});
+
+test('Helper restart recovers using reads only, with success confirmed by the new version',()=>{
+  for(const lostPost of [false,true]){
+    const c=openSettings(available);
+    c.act('install-update');
+    if(lostPost)dropped(c);else c.respond({...installing,updateVersion:''});
+    for(const interrupt of [()=>c.respond({...off,version:'1.7.0',reserved:'yes'}),()=>c.respond('',503),()=>c.respond('{'),()=>dropped(c)]){
+      c.send(tick);request(c,'GET','settings');
+      interrupt();
+      assert.match(c.item('check-update').s,/Reconnecting/);
+      forge(c,'install-update');forge(c,'check-update');
+      assert(!c.rows().some(r=>r.i==='basic'));
+    }
+    c.send(tick);request(c,'GET','settings');
+    c.respond({...settings,version:'1.10.0'});
+    assert.equal(c.item('check-update').ac,'Installed 1.10.0');
+    assert.match(c.item('check-update').s,/Updated to 1.10.0/);
+    assert(!c.view().ld);
+    c.send(tick);assert.equal(c.http.length,7);
+    assert.deepEqual(posts(c),[['install-update','1.10.0']]);
+  }
+});
+
+test('No false success when old helper returns, bounded retries and read-only reconnect after timeout',()=>{
+  const c=openSettings(available);
+  c.act('install-update');dropped(c);
+  for(let i=0;i<5;i++){c.send(tick);request(c,'GET','settings');dropped(c);}
+  assert(!c.view().ld);assert.equal(c.item('check-update').a[0].t,'Retry');
+  c.send(tick);assert.equal(c.http.length,7);
+  c.act('check-update');request(c,'GET','settings');
+  c.respond(settings);
+  assert.match(c.item('check-update').s,/confirm/);
+  assert.equal(c.item('check-update').ac,'Installed 1.7.0');
+  assert.deepEqual(posts(c),[['install-update','1.10.0']]);
+});
+
+test('A failed check, active-session block or failed installation offers a fresh check only',()=>{
+  for(const reply of [
+    {...available,updateState:'blocked',updateMessage:'End your active session to update.'},
+    {...settings,updateState:'failed',updateMessage:'Cannot reach GitHub.'},
+    {...available,error:'Signature verification failed.'}
+  ]) {
+    const c=openSettings();
+    c.act('check-update');c.respond(reply);
+    assert(c.item('check-update').s.includes(reply.error||reply.updateMessage));
+    if(reply.updateState==='blocked')assert(c.item('check-update').s.includes(reply.updateVersion));
+    assert.equal(c.item('check-update').a[0].t,'Retry');
+    assert(!c.rows().some(r=>r.i==='install-update'));
+    c.send(tick);forge(c,'install-update');assert.equal(c.http.length,2);
+    c.act('check-update');request(c,'POST','check-update');
+    c.respond(available);c.act('install-update');request(c,'POST','install-update','1.10.0');
+    c.respond({...settings,updateState:'failed',updateMessage:'Download failed'});
+    assert.equal(c.item('check-update').s,'Download failed');
+    c.act('check-update');request(c,'POST','check-update');
+    assert.deepEqual(posts(c),[['check-update',''],['check-update',''],['install-update','1.10.0'],['check-update','']]);
+  }
+});
+
+test('Only visible settings items can trigger updates, and arbitrary versions never reach the helper',()=>{
+  for(const name of ['check-update','install-update']){
+    const fake=launch(name);assert.equal(fake.http.length,0);
+    const root=dashboard();forge(root,name);assert.equal(root.http.length,1);
+    const widget=launch('status','widget');widget.respond(available);forge(widget,name);
+    assert.deepEqual(posts(widget),[]);
+  }
+  const c=launch('settings');
+  forge(c,'check-update');assert.equal(c.http.length,1);
+  c.respond(available);
+  for(const item of ['different','1.10.0','check-update','1.10.0\n'])forge(c,'install-update',item);
+  forge(c,'check-update','install-update');forge(c,'install-update/1.10.1');
+  c.send({t:'query',q:'Battery Cutoff'});
+  forge(c,'install-update');forge(c,'check-update');
+  assert.equal(c.http.length,1);
+  c.send({t:'back'});request(c,'GET','status');c.respond(available);
+  forge(c,'install-update');forge(c,'check-update');assert.deepEqual(posts(c),[]);
+  for(const version of ['','1.7.0','1.6.9','1.8','v1.8.0','1.8.0+on','01.8.0','1.8.0-beta','1.8.0/other','1.8.0\n']){
+    const invalid=openSettings({...available,updateVersion:version});
+    assert(!invalid.rows().some(r=>r.i==='install-update'),version);
+    forge(invalid,'install-update');
+    assert.deepEqual(posts(invalid),[]);
+  }
+});
+
+test('Back, suspend and resume never repeat a check or an install',()=>{
+  const c=openSettings();
+  c.act('check-update');dropped(c);
+  c.send({t:'suspend'});c.send(tick);assert.equal(c.http.length,2);
+  c.send({t:'resume'});c.send({...tick,i:2});request(c,'GET','settings');
+  c.respond(checking);c.send({...tick,i:2});request(c,'GET','settings');
+  c.send({t:'back'});request(c,'GET','status');
+  assert.deepEqual(c.cancellations.at(-1),[2,4]);
+  c.respond(available,200,4);assert(c.view().ld);
+  c.respond(off);c.send({...tick,i:2});request(c,'GET','status');
+  assert.deepEqual(posts(c),[['check-update','']]);
 });

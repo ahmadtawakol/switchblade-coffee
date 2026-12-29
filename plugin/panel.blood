@@ -44,7 +44,7 @@ priv fn dashboard(s: State) -> plugin.View {
     tools.push(link("apps", "Caffeinate While…", "Choose a running app", "macwindow", "Choose App"))
     tools.push(link("schedules", "Schedule Caffeination", "Weekly hours", "calendar", "Manage Schedule"))
     tools.push(link("blockers", "Show Sleep Blockers", "Mac and display", "list.bullet", "View Blockers"))
-    tools.push(link("settings", "Coffee Settings", "Power, battery and menu bar", "gearshape", "Open Settings"))
+    tools.push(link("settings", "Coffee Settings", "Power, battery, menu bar and updates", "gearshape", "Open Settings"))
     let quick: Vec<plugin.ListItem> = []
     for time in ["10m", "30m", "1h", "2h", "4h", "8h", "12h"] {
         quick.push(plugin.item(time, "Caffeinate for $time", icon: "hourglass", tint: "amber",
@@ -57,6 +57,45 @@ priv fn dashboard(s: State) -> plugin.View {
 
 priv fn text_field(id: str, label: str, hint: str) -> plugin.FormField {
     .Text { id: id.clone(), label: label.clone(), placeholder: hint.clone(), value: "", error: "" }
+}
+
+// Check and install are separate list items. The check row keeps its identity
+// when the result arrives, so pressing Return again can never accept an update.
+priv fn update_items(s: State) -> Vec<plugin.ListItem> {
+    let stage = s.update_state
+    let retry = stage == "failed" || stage == "blocked" || stage == "unreachable"
+    let current = stage == "current" || stage == "installed"
+    let title = if stage == "checking" { "Checking for Updates…" }
+        else if stage == "installing" { "Installing Update…" }
+        else { "Check for Updates" }
+    let note = if stage == "blocked" && !s.update_version.is_empty() && !s.update_message.is_empty() {
+            "Version ${s.update_version} · ${s.update_message}"
+        } else if !s.update_message.is_empty() { s.update_message.clone() }
+        else if stage == "installed" { "Update installed" }
+        else if current { "Coffee is up to date" }
+        else if stage == "available" { "Version ${s.update_version} available" }
+        else if stage == "blocked" { "End your active Coffee session before updating" }
+        else if stage == "failed" { "Couldn’t check for updates" }
+        else { "" }
+    let icon = if retry { "exclamationmark.triangle.fill" } else if current { "checkmark.circle.fill" }
+        else if updating(s) { "hourglass" } else { "arrow.clockwise" }
+    let actions: Vec<plugin.Action> = []
+    if stage == "unreachable" {
+        actions.push(plugin.action("settings", "Retry", icon: "arrow.clockwise"))
+    } else if !updating(s) {
+        actions.push(plugin.action("check-update", if retry { "Retry" } else { "Check for Updates" }, icon: "arrow.clockwise"))
+    }
+    let items: Vec<plugin.ListItem> = [
+        plugin.item("check-update", title, subtitle: note, accessory: "Installed ${s.version}",
+            icon: icon.clone(), tint: if current { "green" } else { "amber" }, actions: move actions),
+    ]
+    if stage == "available" {
+        items.push(link("install-update", "Update to ${s.update_version}", "Download and install", "arrow.down.circle", "Install Update"))
+    }
+    let manage = if s.automatic == "on" { "Automatic updates on" }
+        else if s.automatic == "off" { "Automatic updates off" } else { "Change your choices in Coffee Installer" }
+    items.push(link("manage", "Helper and Automatic Updates…", manage, "arrow.down.circle", "Download Installer"))
+    filtered(s, items)
 }
 
 priv fn settings(s: State) -> plugin.View {
@@ -77,9 +116,30 @@ priv fn settings(s: State) -> plugin.View {
         link("ignore-ac", "Ignore Cutoff on AC", if s.ignore_ac { "On" } else { "Off" }, "power", if s.ignore_ac { "Turn Off" } else { "Turn On" }),
         link("adapter", "Caffeinate When Plugged In", if s.adapter { "On" } else { "Off" }, "bolt.fill", if s.adapter { "Turn Off" } else { "Turn On" }),
     ]
-    let manage = link("manage", "Helper and Automatic Updates…", "Download Coffee Installer to change your choices", "arrow.down.circle", "Download Installer")
-    plugin.list(sections: [plugin.section("Keep awake during sessions", filtered(s, modes)), plugin.section("Coffee", filtered(s, [bar, manage])), plugin.section("Power", filtered(s, battery))],
-        placeholder: "Coffee settings", filter: .Plugin, can_go_back: true, loading: s.pending is .Some, error: s.error.clone())
+    // Moving focus to the status item as the install action goes away keeps
+    // a second press from activating the adjacent browser download.
+    let focus = update_op(s.op) && s.pending is .Some
+    plugin.list(selected: if focus { .Some("check-update") } else { .None }, sections: [
+        plugin.section("Keep awake during sessions", filtered(s, modes)),
+        plugin.section("Updates", update_items(s)),
+        plugin.section("Coffee", filtered(s, [bar])),
+        plugin.section("Power", filtered(s, battery)),
+    ], placeholder: "Coffee settings", filter: .Plugin, can_go_back: true,
+        loading: s.pending is .Some || updating(s), error: s.error.clone())
+}
+
+// Reject stale or forged actions, including items hidden by the current query.
+priv fn visible_action(s: State, id: str, item_id: str) -> bool {
+    let .List(view) = panel(s) else { return false }
+    for section in view.sections {
+        for row in section.items {
+            if row.id != item_id { continue }
+            for action in row.actions {
+                if action.id == id { return true }
+            }
+        }
+    }
+    false
 }
 
 priv fn collection(s: State) -> plugin.View {

@@ -10,6 +10,12 @@ pub struct State {
     pub widget: bool = false
     pub offline: bool = false
     pub icon_version: str = ""
+    pub version: str = ""
+    pub update_state: str = "idle"
+    pub update_version: str = ""
+    pub update_message: str = ""
+    pub automatic: str = ""
+    pub reconnects: u64 = 0
     pub page: str = "status"
     pub pending: Option<plugin.ReqId> = .None
     pub op: str = ""
@@ -35,6 +41,50 @@ priv fn read_op(op: str) -> bool {
     op == "status" || op == "schedules" || op == "apps" || op == "blockers" || op == "settings"
 }
 
+priv fn release_version(raw: str) -> str {
+    for piece in std.text.split(raw, "+") { return piece.clone() }
+    ""
+}
+
+// The helper verifies signed releases. Only offer its exact, newer stable
+// version. Never take an install target from query text or an action payload.
+priv fn newer_release(current: str, target: str) -> bool {
+    let a = std.text.split(current, ".")
+    let b = std.text.split(target, ".")
+    if a.len() != 3 || b.len() != 3 { return false }
+    let greater = false
+    for i: u64 in 0..3 {
+        let old = std.num.parse_u64(a[i]) ?? return false
+        let next = std.num.parse_u64(b[i]) ?? return false
+        if "$old" != a[i] || "$next" != b[i] { return false }
+        if !greater && next < old { return false }
+        if next > old { greater = true }
+    }
+    greater
+}
+
+priv fn update_op(op: str) -> bool { op == "check-update" || op == "install-update" }
+
+priv fn updating(s: State) -> bool {
+    s.page == "settings" && (s.update_state == "checking" || s.update_state == "installing")
+}
+
+// Installing may restart the helper before we receive its response. Retry
+// only the local status read. A lost POST must never be sent a second time.
+priv fn disconnected(mut s: State, message: str) {
+    if updating(s) && (s.op == "settings" || update_op(s.op)) {
+        s.reconnects += 1
+        s.update_message = "Reconnecting to Coffee…"
+        if s.reconnects >= 6 {
+            s.update_state = "unreachable"
+            s.update_message = "Couldn’t reach Coffee. Retry to refresh the status."
+        }
+        return
+    }
+    s.offline = true
+    s.error = message.clone()
+}
+
 priv fn change_page(mut s: State, page: str) {
     if s.page == page { return }
     s.page = page.clone()
@@ -54,6 +104,18 @@ priv fn request(mut s: State, op: str, arg: str) needs { plugin.Http } {
     if s.pending is .Some { return }
     let read = read_op(op)
     if s.widget && op != "status" { return }
+    if update_op(op) {
+        if s.page != "settings" || updating(s) || s.offline { return }
+        if op == "install-update" && (s.update_state != "available" || arg != s.update_version) { return }
+        // The previous search (e.g. "check for") should not hide progress
+        // or the separate row that becomes available after a check.
+        s.query_prefix = s.raw_query.clone()
+        s.query = ""
+        s.update_state = if op == "check-update" { "checking" } else { "installing" }
+        if op == "check-update" { s.update_version = "" }
+        s.update_message = ""
+        s.reconnects = 0
+    }
     s.error = ""
     s.op = op.clone()
     if read { change_page(mut s, op) }
@@ -73,7 +135,7 @@ priv fn request(mut s: State, op: str, arg: str) needs { plugin.Http } {
     }
     match try plugin.Http.send(req) {
         .Ok(id) => s.pending = .Some(id)
-        .Err(e) => { s.offline = true; s.error = e.message("Cannot reach Coffee") }
+        .Err(e) => disconnected(mut s, e.message("Cannot reach Coffee"))
     }
 }
 
@@ -86,8 +148,14 @@ priv fn field(root: std.json.Value, key: str) -> str {
 
 priv fn receive(mut s: State, body: [u8]) {
     let .Ok(root) = try std.json.decode_value_bytes(body, 5) else {
-        s.offline = true
-        s.error = "Coffee returned an invalid response"
+        disconnected(mut s, "Coffee returned an invalid response")
+        return
+    }
+    // The helper's short update reservation can return a cached power-only
+    // response. It says nothing about completion. Keep the expected target.
+    if updating(s) && (s.op == "settings" || update_op(s.op))
+        && field(root, "updateState").is_empty() && field(root, "error").is_empty() {
+        disconnected(mut s, "Update status unavailable")
         return
     }
     s.offline = false
@@ -102,6 +170,38 @@ priv fn receive(mut s: State, body: [u8]) {
     s.limit = field(root, "limit")
     s.adapter = field(root, "adapter") == "on"
     s.ignore_ac = field(root, "ignore-ac") == "on"
+    let installed = release_version(field(root, "version"))
+    if !installed.is_empty() { s.version = installed.clone() }
+    if s.op == "settings" || update_op(s.op) {
+        let previous = s.update_state.clone()
+        let target = s.update_version.clone()
+        s.reconnects = 0
+        s.automatic = field(root, "automaticUpdates")
+        s.update_state = field(root, "updateState")
+        s.update_version = field(root, "updateVersion")
+        s.update_message = field(root, "updateMessage")
+        if !s.error.is_empty() && update_op(s.op) {
+            s.update_state = "failed"
+            s.update_message = s.error.clone()
+            s.error = ""
+        } else if s.update_state == "available" && !newer_release(s.version, s.update_version) {
+            s.update_state = "failed"
+            s.update_message = "Couldn’t verify the update version."
+        } else if s.update_state == "installing" && !target.is_empty() && previous == "installing" {
+            s.update_version = target
+        } else if (previous == "installing" || previous == "unreachable") && s.update_state == "idle" && !target.is_empty() {
+            // A newly launched helper may have no memory of the install.
+            // Only its reported version can confirm a successful restart.
+            if installed == target {
+                s.update_state = "installed"
+                s.update_message = "Updated to $target"
+            } else {
+                s.update_state = "failed"
+                s.update_message = "Couldn’t confirm the update. Check again."
+            }
+        }
+        return
+    }
     if !s.error.is_empty() { return }
     if s.op == "schedule" || s.op == "pause" || s.op == "resume" || s.op == "delete" {
         change_page(mut s, "schedules")
@@ -131,7 +231,7 @@ priv fn navigate(mut s: State, target: str) needs { plugin.Http } {
     if target == "for" || target == "until" || target == "schedule" || target == "limit" {
         change_page(mut s, target)
         s.error = ""
-    } else {
+    } else if read_op(target) || target == "start" || target == "stop" || target == "menu-on" || target == "menu-off" {
         request(mut s, target, "")
     }
 }
@@ -139,7 +239,10 @@ priv fn navigate(mut s: State, target: str) needs { plugin.Http } {
 // Only report the icon variant selected by the running host. The helper
 // can then detect when a fresh card has picked up the latest manifest.
 pub fn init(ctx: plugin.InitContext) -> State needs { plugin.Http, plugin.Timer, plugin.Shell } {
-    let s = State { icon_version: if ctx.plugin.version.ends_with("+on") { "mug.fill" } else { "mug" } }
+    let s = State {
+        icon_version: if ctx.plugin.version.ends_with("+on") { "mug.fill" } else { "mug" },
+        version: release_version(ctx.plugin.version),
+    }
     on(mut s, .Launch { trigger: ctx.trigger.clone(), selection: .None, now_ms: ctx.now_ms })
     s
 }
@@ -156,7 +259,7 @@ pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Http, plugin.Timer, plu
                 if arg == "widget:on" { request(mut s, "widget", "on") }
                 else if arg == "widget:off" { request(mut s, "widget", "off") }
                 else if arg.is_empty() { request(mut s, "toggle", "") }
-            } else {
+            } else if read_op(target) || target == "for" || target == "until" || target == "start" || target == "stop" {
                 navigate(mut s, target)
                 if !s.widget { s.poll = (try plugin.Timer.every(5000)).ok() }
             }
@@ -164,6 +267,11 @@ pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Http, plugin.Timer, plu
         .Suspend => {
             if s.poll is .Some(timer) { plugin.Timer.cancel(timer) }
             s.poll = .None
+        }
+        .Resume => {
+            if !s.widget && s.poll is .None && s.op != "toggle" && s.op != "widget" {
+                s.poll = (try plugin.Timer.every(5000)).ok()
+            }
         }
         .Query { text, composing } => if !composing {
             s.raw_query = text.clone()
@@ -181,13 +289,19 @@ pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Http, plugin.Timer, plu
                             request(mut s, "status", "")
                         }
                     }
-                    else { s.offline = true; s.error = "Coffee helper returned HTTP ${response.status}" }
+                    else { disconnected(mut s, "Coffee helper returned HTTP ${response.status}") }
                 }
-                .Err(_) => { s.offline = true; s.error = "Coffee helper unavailable. Press Return to retry." }
+                .Err(_) => disconnected(mut s, "Coffee helper unavailable. Press Return to retry.")
             }
         }
         .Action { id, item_id } => {
-            if s.widget { return }
+            if s.widget || !visible_action(s, id, item_id) { return }
+            if update_op(id) {
+                if s.page != "settings" || s.pending is .Some { return }
+                let target = if id == "install-update" { s.update_version.clone() } else { "" }
+                request(mut s, id, target)
+                return
+            }
             if id == "manage" && item_id == "manage" && (s.page == "settings" || s.offline) {
                 if (try plugin.Shell.open(INSTALL_URL)).is_err() { s.error = "Couldn’t open the installer download" }
                 return
@@ -223,8 +337,10 @@ pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Http, plugin.Timer, plu
         .Refresh { .. } => {
             if read_op(s.page) { let op = s.page.clone(); request(mut s, op, "") }
         }
-        .Tick { .. } => {
-            if s.page == "status" && s.error.is_empty() && !s.widget { request(mut s, "status", "") }
+        .Tick { id, .. } => {
+            if s.widget || s.poll != .Some(id) || !s.error.is_empty() { return }
+            if updating(s) { request(mut s, "settings", "") }
+            else if s.page == "status" { request(mut s, "status", "") }
         }
         _ => ()
     }

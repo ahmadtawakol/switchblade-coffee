@@ -1,0 +1,58 @@
+namespace coffee
+
+// Build the destination from the verified release version, never from arbitrary
+// response text. Switchblade handles the download in the user's browser.
+priv fn release_url(version: str) -> str {
+    "https://github.com/ahmadtawakol/switchblade-coffee/releases/download/v$version/Coffee-Installer-macOS.zip"
+}
+
+priv fn release_text(value: std.json.Value, key: str) -> str {
+    match (try value.get(key)).ok() {
+        .Some(std.json.Value.Str { value: text }) => text.clone()
+        _ => ""
+    }
+}
+
+priv fn release_parts(version: str) -> Option<Vec<u64>> {
+    if version.is_empty() || version.len() > 62 { return .None }
+    let fields = std.text.split(version, ".")
+    if fields.len() != 3 { return .None }
+    let result: Vec<u64> = []
+    for field in fields {
+        let .Some(n) = (try std.text.parse_u64(field)).ok() else { return .None }
+        if field != "$n" { return .None }
+        result.push(n)
+    }
+    .Some(move result)
+}
+
+// None = invalid response. Some("") = current. Otherwise a validated newer version.
+priv fn newer_release(body: [u8], installed: str) -> Option<str> {
+    if body.len() > 262144 { return .None }
+    let .Ok(root) = try std.json.decode_value_bytes(body, 12) else { return .None }
+    for key in ["draft", "prerelease"] {
+        let .Some(std.json.Value.Bool { value: flag }) = (try root.get(key)).ok() else { return .None }
+        if flag { return .None }
+    }
+    let tag = release_text(root, "tag_name")
+    if !tag.starts_with("v") { return .None }
+    let version = tag[1..tag.len()].clone()
+    let .Some(candidate) = release_parts(version) else { return .None }
+    let .Some(current) = release_parts(installed) else { return .None }
+    for i: u64 in 0..3 {
+        if candidate[i] < current[i] { return .Some("") }
+        if candidate[i] == current[i] { continue }
+        let .Some(std.json.Value.List { items }) = (try root.get("assets")).ok() else { return .None }
+        let matches: u64 = 0
+        let url = release_url(version)
+        for j in 0..items.len() {
+            let asset = items[j]
+            if release_text(asset, "name") != "Coffee-Installer-macOS.zip" { continue }
+            if release_text(asset, "state") != "uploaded" || release_text(asset, "browser_download_url") != url { return .None }
+            matches += 1
+        }
+        if matches == 1 { return .Some(version) }
+        return .None
+    }
+    .Some("")
+}

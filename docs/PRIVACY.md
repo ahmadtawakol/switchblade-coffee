@@ -2,7 +2,7 @@
 
 ## Coffee Basic
 
-Basic runs inside Switchblade's WebAssembly sandbox. It can remember whether you dismissed the helper offer and open two kinds of links. The Keep Awake toggle uses a Switchblade command link. A download action opens the Coffee Installer ZIP on GitHub in your browser. The installation notice in the widget does not contact a server. Basic needs no local service, pairing key or network permission of its own.
+Basic runs inside Switchblade's WebAssembly sandbox. It can remember whether you dismissed the helper offer and open two kinds of links. The Keep Awake toggle uses a Switchblade command link. A download action opens the Coffee Installer ZIP on GitHub in your browser. The installation notice in the widget does not contact a server. Basic needs no local service or pairing key. It requests HTTPS access to `api.github.com` for **Check for Updates**. It only requests release information when you select that action. Opening Coffee or its settings does not trigger a check.
 
 The standard installer downloads `switchblade.toml` and `plugin.wasm` from GitHub Releases. As with other downloads, GitHub receives an ordinary request. With both optional switches off, Coffee installs no native background jobs.
 
@@ -23,7 +23,13 @@ Switchblade 0.1.4 uses the extension's icon as a fallback for mug symbols outsid
 
 The updater is independent of Coffee Helper. Enabling it saves a copy of Coffee Installer, including its inactive bundled resources, and registers a separate scheduled job. In Basic mode it never registers or starts the sleep helper. Disabling automatic updates removes the job and its saved installer.
 
-The job runs briefly at login and periodically to check eligibility. It checks GitHub for a stable release at most once every 24 hours and exits. It defers while a managed session is active. Requests go to the public repository’s GitHub API and release download hosts. They contain no Coffee preferences, app lists, local keys or usage history. The updater verifies the publisher and the release before using any downloaded code. See [update checks](DEVELOPMENT.md#update-checks).
+The job runs briefly at login and hourly to check eligibility. A successful check starts a 24-hour interval. If a Coffee session or installation is in progress, or a check fails, the job can retry on the next hourly run.
+
+## Manual checks
+
+**Check for Updates** reads public release metadata from GitHub independently of the scheduled job. GitHub receives an ordinary web request. Coffee sends no preferences, pairing keys or app lists. The helper contacts GitHub directly and keeps the release offer in memory. Only **Update to** starts a native download. Coffee verifies the publisher, version and notarization before starting the installer in a private temporary folder. In Basic, **Download Update…** opens a version-specific installer download in your browser.
+
+See [update checks](https://github.com/ahmadtawakol/switchblade-coffee/blob/main/docs/DEVELOPMENT.md#update-checks).
 
 ## Files on your Mac
 

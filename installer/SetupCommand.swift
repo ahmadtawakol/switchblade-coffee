@@ -45,3 +45,65 @@ struct SetupCommand {
         }
     }
 }
+
+// The downloaded app runs outside the helper's launch job. Recheck the live
+// pairing and choices under the install lock immediately before replacement.
+enum SettingsUpdate {
+    static func apply(_ plan: SetupPlan, from previous: String) throws {
+        try plan.withLock {
+            let core = plan.core
+            let fm = FileManager.default
+            guard plan.helperInstalled, !plan.basicInstalled,
+                  try ReleaseFeed.Version(plan.version) > ReleaseFeed.Version(previous),
+                  try core.verifyIdle(),
+                  let pair = try core.existingPair(), try pair.health().version == previous else {
+                throw InstallError("Coffee changed since the update check. Check for updates again.")
+            }
+            let config = try String(contentsOf:core.target.appendingPathComponent("switchblade.toml"), encoding:.utf8)
+            guard config.contains("version = \"\(previous)+off\"") || config.contains("version = \"\(previous)+on\"") else {
+                throw ReleaseFeed.Failure.version
+            }
+            let store = plan.updater
+            let active = try store.service.loaded()
+            if plan.updatesEnabled {
+                guard active else { throw InstallError("The automatic updater is disabled in Login Items.") }
+                try store.replacing(with:core.contents.deletingLastPathComponent(), scheduled:true) {
+                    try core.install(withHelper:true)
+                }
+            } else {
+                guard !active, !fm.fileExists(atPath:store.plist.path), !fm.fileExists(atPath:store.app.path) else {
+                    throw InstallError("Repair the existing updater in Coffee Installer.")
+                }
+                try core.install(withHelper:true)
+            }
+            guard try pair.health().version == plan.version else { throw ReleaseFeed.Failure.version }
+        }
+    }
+
+    static func run(_ args: [String]) -> Int32 {
+        guard args.count == 2, (try? ReleaseFeed.Version(args[1])) != nil else { return 1 }
+        let app = Bundle.main.bundleURL
+        do {
+            let plan = try SetupPlan()
+            let team = try ReleaseFeed.signingTeam(plan.core.helper, helper:true, team:nil)
+            try ReleaseFeed.verifySignatures(of:app, matching:team)
+            try ReleaseFeed.assess(app)
+            try apply(plan, from:args[1])
+            // Remove just our own verified, temporary download. Leave the
+            // original app intact when running from a normal install location.
+            let fm = FileManager.default
+            let folder = app.deletingLastPathComponent()
+            if folder.deletingLastPathComponent().resolvingSymlinksInPath().path == fm.temporaryDirectory.resolvingSymlinksInPath().path,
+               folder.lastPathComponent.hasPrefix("CoffeeUpdate-"),
+               UUID(uuidString:String(folder.lastPathComponent.dropFirst("CoffeeUpdate-".count))) != nil,
+               app.lastPathComponent == "Coffee Installer.app" {
+                try? fm.removeItem(at:app)
+                _ = rmdir(folder.path)
+            }
+            return 0
+        } catch {
+            FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+            return 1
+        }
+    }
+}

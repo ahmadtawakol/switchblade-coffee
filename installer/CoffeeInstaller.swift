@@ -155,7 +155,7 @@ struct CoffeeInstaller: Sendable {
         return lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK
     }
 
-    private func existingPair() throws -> LocalPair? {
+    func existingPair() throws -> LocalPair? {
         let key = folder.appendingPathComponent("local.key")
         let port = folder.appendingPathComponent("port")
         if !fm.fileExists(atPath: key.path) && !fm.fileExists(atPath: port.path) { return nil }
@@ -163,12 +163,13 @@ struct CoffeeInstaller: Sendable {
                              key: String(contentsOf: key, encoding: .utf8))
     }
 
-    func verifyIdle() throws -> Bool {
+    func verifyIdle(deferActive: Bool = false) throws -> Bool {
         guard try service.loaded() else { return false }
         guard fm.fileExists(atPath: plist.path), let pair = try existingPair() else { throw conflict(plist) }
         guard let active = try? pair.managed() else {
             throw InstallError("Couldn’t verify the current session. Coffee was left running. Try again once it responds.")
         }
+        if active && deferActive { return false }
         if active { throw InstallError("End your active Coffee session in Switchblade before updating.") }
         return true
     }

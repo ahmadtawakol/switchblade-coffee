@@ -3,12 +3,13 @@ schema = 2
 abi = 1
 slug = "coffee"
 title = "Coffee"
-version = "1.6.1"
+version = "1.7.0"
 icon = "mug"
 tint = "amber"
 wasm = "plugin.wasm"
 
 [capabilities]
+http = ["api.github.com"]
 open = ["switchblade://", "https://"]
 store = true
 

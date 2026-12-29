@@ -56,11 +56,11 @@ final class CoffeeMug {
             guard let split = fields.firstIndex(where: { $0.hasPrefix("[") }),
                   fields[..<split].contains("slug = \"coffee\""),
                   let icon = fields[..<split].firstIndex(where: { ["icon = \"mug\"","icon = \"mug.fill\""].contains($0) }),
-                  let version = fields[..<split].firstIndex(where: { ["version = \"1.6.1+off\"","version = \"1.6.1+on\""].contains($0) })
+                  let version = fields[..<split].firstIndex(where: { ["version = \"1.7.0+off\"","version = \"1.7.0+on\""].contains($0) })
             else { return }
             var new = fields
             new[icon] = active ? "icon = \"mug.fill\"" : "icon = \"mug\""
-            new[version] = active ? "version = \"1.6.1+on\"" : "version = \"1.6.1+off\""
+            new[version] = active ? "version = \"1.7.0+on\"" : "version = \"1.7.0+off\""
             if fields != new {
                 let temp = directory.appendingPathComponent(".coffee-" + UUID().uuidString)
                 defer { try? FileManager.default.removeItem(at:temp) }

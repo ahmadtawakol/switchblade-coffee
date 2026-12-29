@@ -25,6 +25,7 @@ struct ReleaseFeed {
 
     struct Version: Comparable {
         let parts: [Int]
+        var text: String { parts.map(String.init).joined(separator: ".") }
 
         init(_ text: String) throws {
             let pieces = text.split(separator: ".", omittingEmptySubsequences: false)
@@ -67,6 +68,8 @@ struct ReleaseFeed {
         }
     }
 
+    typealias Offer = (version: Version, url: URL, size: Int)
+
     struct Release: Decodable {
         struct Asset: Decodable {
             let name: String
@@ -79,7 +82,7 @@ struct ReleaseFeed {
         let prerelease: Bool
         let assets: [Asset]
 
-        func update(after current: Version) throws -> (version: Version, url: URL, size: Int)? {
+        func update(after current: Version) throws -> Offer? {
             guard !draft, !prerelease, tag_name.first == "v" else { throw Failure.metadata }
             let next = try Version(String(tag_name.dropFirst()))
             guard next > current else { return nil }
@@ -92,12 +95,22 @@ struct ReleaseFeed {
         }
     }
 
+    // The settings screen checks metadata only. A separate, explicit action
+    // downloads the exact release that the user chose.
+    static func offer(after current: Version) throws -> Offer? {
+        let json = try Download(limit: 1_048_576).get(latest)
+        guard let release = try? JSONDecoder().decode(Release.self, from: json) else { throw Failure.metadata }
+        return try release.update(after: current)
+    }
+
     static func fetch(current: URL, staging: URL) throws -> URL? {
         let team = try verifySignatures(of: current)
         let installed = try Build(app: current)
-        let json = try Download(limit: 1_048_576).get(latest)
-        guard let release = try? JSONDecoder().decode(Release.self, from: json) else { throw Failure.metadata }
-        guard let asset = try release.update(after: installed.version) else { return nil }
+        guard let asset = try offer(after: installed.version) else { return nil }
+        return try download(asset, installed: installed, team: team, staging: staging)
+    }
+
+    static func download(_ asset: Offer, installed: Build, team: String, staging: URL) throws -> URL {
         let zip = try Download(limit: asset.size, permitCDN: true).get(asset.url)
         guard zip.count == asset.size else { throw Failure.transfer }
         let candidate = try extract(zip, into: staging)
@@ -210,27 +223,28 @@ struct ReleaseFeed {
         return rule
     }
 
+    static func signingTeam(_ url: URL, helper: Bool, team: String?) throws -> String {
+        let empty = SecCSFlags()
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        guard SecStaticCodeCreateWithPath(url as CFURL, empty, &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let fields = info as? [String:Any],
+              let actual = fields[kSecCodeInfoTeamIdentifier as String] as? String,
+              team == nil || actual == team else { throw Failure.signature }
+        let rule = try signingRule(helper: helper, team: actual)
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate |
+                               kSecCSCheckNestedCode | kSecCSRestrictSymlinks)
+        guard SecStaticCodeCheckValidity(code, flags, rule) == errSecSuccess else { throw Failure.signature }
+        return actual
+    }
+
     /// Verify the Apple Developer ID Application chain, signed identifiers and
     /// Team ID of both binaries. The enclosing seal covers the unpaired plugin.
     @discardableResult
     static func verifySignatures(of app: URL, matching expected: String? = nil) throws -> String {
-        func check(_ url: URL, helper: Bool, team: String?) throws -> String {
-            let empty = SecCSFlags()
-            var code: SecStaticCode?
-            var info: CFDictionary?
-            guard SecStaticCodeCreateWithPath(url as CFURL, empty, &code) == errSecSuccess, let code,
-                  SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-                  let fields = info as? [String:Any],
-                  let actual = fields[kSecCodeInfoTeamIdentifier as String] as? String,
-                  team == nil || actual == team else { throw Failure.signature }
-            let rule = try signingRule(helper: helper, team: actual)
-            let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate |
-                                   kSecCSCheckNestedCode | kSecCSRestrictSymlinks)
-            guard SecStaticCodeCheckValidity(code, flags, rule) == errSecSuccess else { throw Failure.signature }
-            return actual
-        }
-        let team = try check(app, helper: false, team: expected)
-        _ = try check(app.appendingPathComponent("Contents/Helpers/CoffeeHelper"), helper: true, team: team)
+        let team = try signingTeam(app, helper: false, team: expected)
+        _ = try signingTeam(app.appendingPathComponent("Contents/Helpers/CoffeeHelper"), helper: true, team: team)
         return team
     }
 

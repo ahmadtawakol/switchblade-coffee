@@ -1,5 +1,29 @@
 import Darwin
 import Foundation
+import OSLog
+
+// A RunAtLoad job can start while the installer still owns this lock. The
+// scheduler must wait before reading any files that the installer replaces.
+private enum SetupLock {
+    static func perform<T>(home: URL, wait: TimeInterval, _ body: () throws -> T) throws -> T? {
+        let dir = home.appendingPathComponent("Library/Caches/local.switchblade.coffee")
+        try FileManager.default.createDirectory(at:dir, withIntermediateDirectories:true, attributes:[.posixPermissions:0o700])
+        let fd = open(dir.appendingPathComponent("setup.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw InstallError("Couldn’t open the Coffee setup lock.") }
+        defer { close(fd) }
+        let deadline = ProcessInfo.processInfo.systemUptime + wait
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            guard code == EWOULDBLOCK || code == EINTR else {
+                throw InstallError("Couldn’t lock Coffee setup (\(code)).")
+            }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { return nil }
+            Thread.sleep(forTimeInterval:min(remaining,0.1))
+        }
+        return try body()
+    }
+}
 
 /// The updater and the sleep helper are separate choices. Basic mode never
 /// requires a native login item. Without the updater there is no update traffic.
@@ -38,13 +62,10 @@ struct SetupPlan: Sendable {
     }
 
     func withLock<T>(_ body: () throws -> T) throws -> T {
-        let dir = home.appendingPathComponent("Library/Caches/local.switchblade.coffee")
-        try FileManager.default.createDirectory(at:dir, withIntermediateDirectories:true, attributes:[.posixPermissions:0o700])
-        let fd = open(dir.appendingPathComponent("setup.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw InstallError("Couldn’t open the Coffee setup lock.") }
-        defer { close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw InstallError("Another Coffee installation is in progress. Please retry shortly.") }
-        return try body()
+        guard let result = try SetupLock.perform(home:home, wait:0, body) else {
+            throw InstallError("Another Coffee installation is in progress. Please retry shortly.")
+        }
+        return result
     }
 
     // The command line can add options to a fresh GitHub installation only.
@@ -102,20 +123,23 @@ struct SetupPlan: Sendable {
 
     // Called only on a verified candidate from ReleaseFeed, under the install
     // lock. Recheck the user's choices after the download and preserve them.
-    func applyVerified(_ app: URL) throws {
-        guard canUpdate else { return }
+    @discardableResult
+    func applyVerified(_ app: URL) throws -> Bool {
+        guard canUpdate else { return false }
         let full = helperInstalled && !basicInstalled
-        if full, try !core.verifyIdle() { return }
+        if full, try !core.verifyIdle(deferActive:true) { return false }
         let upgrade = try SetupPlan(home:home, app:app, agent:core.service, updates:updater.service)
         let installedVersion = try String(contentsOf:core.target.appendingPathComponent("switchblade.toml"),encoding:.utf8)
             .components(separatedBy:"\n").first { $0.hasPrefix("version = \"") }
         guard let field = installedVersion?.split(separator:"\"").dropFirst().first,
-              let current = field.split(separator:"+").first,
-              try ReleaseFeed.Version(upgrade.version) > ReleaseFeed.Version(String(current))
-        else { return }
+              let current = field.split(separator:"+").first else { throw ReleaseFeed.Failure.version }
+        guard try ReleaseFeed.Version(upgrade.version) > ReleaseFeed.Version(String(current)) else { return true }
+        var installed = false
         try updater.replacing(with:app, scheduled:true) {
             try upgrade.core.install(withHelper:full)
+            installed = true
         }
+        return installed
     }
 }
 
@@ -230,31 +254,54 @@ enum UpdateRunner {
                       fetch: (URL,URL) throws -> URL? = ReleaseFeed.fetch) throws {
         let store = plan.updater
         guard plan.canUpdate else { return }
-        if plan.helperInstalled, try !plan.core.verifyIdle() { return }
         if let old = try? String(contentsOf:store.lastCheck,encoding:.utf8), let seconds = Double(old) {
             let elapsed = now.timeIntervalSince1970 - seconds
             if elapsed >= 0 && elapsed < 86400 { return }
         }
+        guard try store.service.loaded() else { return }
+        if plan.helperInstalled, try !plan.core.verifyIdle(deferActive:true) { return }
         let staging = store.directory.appendingPathComponent(".download-" + UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:staging,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? FileManager.default.removeItem(at:staging) }
-        // Store only the attempt time, never a URL, login token or user data.
-        try Data(String(now.timeIntervalSince1970).utf8).write(to:store.lastCheck,options:.atomic)
-        if let candidate = try fetch(store.app,staging) {
-            try plan.applyVerified(candidate)
+        if let candidate = try fetch(store.app,staging), try !plan.applyVerified(candidate) {
+            return
         }
+        // Only a successful check or upgrade starts the daily interval. The
+        // hourly job can retry a transient error, rollback or deferred session.
+        try Data(String(now.timeIntervalSince1970).utf8).write(to:store.lastCheck,options:.atomic)
     }
 
     static func run() -> Int32 {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return scheduled(home:home) {
+            let plan = try SetupPlan(home:home, app:Bundle.main.bundleURL)
+            guard Bundle.main.bundleURL.standardizedFileURL.path == plan.updater.app.standardizedFileURL.path else {
+                throw InstallError("Only the installed updater can run a scheduled check.")
+            }
+            try check(plan)
+        }
+    }
+
+    static func scheduled(home: URL, wait: TimeInterval = 15, _ body: () throws -> Void) -> Int32 {
+        let log = Logger(subsystem:UpdateStore.label, category:"automatic-updates")
         do {
-            let plan = try SetupPlan()
-            guard Bundle.main.bundleURL.standardizedFileURL.path == plan.updater.app.standardizedFileURL.path else { return 1 }
-            try plan.withLock { try check(plan) }
+            if try SetupLock.perform(home:home, wait:wait, body) == nil {
+                log.info("Coffee setup is busy. Deferring until the next scheduled check.")
+            }
             return 0
         } catch {
+            // launchd normally discards stderr. Keep diagnostics available in
+            // Console without logging URLs, user paths or pairing credentials.
+            let message: String
             if let failure = error as? ReleaseFeed.Failure {
-                FileHandle.standardError.write(Data((failure.localizedDescription + "\n").utf8))
+                message = failure.localizedDescription
+            } else if error is InstallError {
+                message = "Coffee couldn’t verify or update the local installation. Check the login items in System Settings."
+            } else {
+                message = "Coffee update failed (error \((error as NSError).code))."
             }
+            log.error("\(message, privacy:.public)")
+            FileHandle.standardError.write(Data((message + "\n").utf8))
             return 1
         }
     }
