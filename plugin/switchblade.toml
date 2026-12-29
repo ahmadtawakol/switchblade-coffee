@@ -1,0 +1,77 @@
+schema = 2
+abi = 1
+slug = "coffee"
+title = "Coffee"
+version = "1.5.1+off"
+# The helper syncs this SF Symbol and version suffix to the session state.
+icon = "mug"
+tint = "amber"
+wasm = "plugin.wasm"
+
+[capabilities]
+http = ["http://127.0.0.1:56631"]
+
+[[widgets]]
+name = "status"
+title = "Coffee"
+refresh_s = 60
+
+[[commands]]
+name = "status"
+title = "Coffee"
+mode = "view"
+keywords = ["caffeinate status", "awake", "decaf", "sleep"]
+
+[[commands]]
+name = "start"
+title = "Caffeinate"
+mode = "view"
+keywords = ["coffee start", "stay awake", "indefinitely"]
+
+[[commands]]
+name = "stop"
+title = "Decaffeinate"
+mode = "view"
+keywords = ["coffee stop", "allow sleep"]
+
+[[commands]]
+name = "toggle"
+title = "Toggle Caffeinate"
+mode = "no-view"
+keywords = ["coffee toggle", "awake"]
+
+[[commands]]
+name = "for"
+title = "Caffeinate For…"
+mode = "view"
+keywords = ["coffee duration", "minutes", "hours"]
+
+[[commands]]
+name = "until"
+title = "Caffeinate Until…"
+mode = "view"
+keywords = ["coffee until", "time", "date"]
+
+[[commands]]
+name = "apps"
+title = "Caffeinate While…"
+mode = "view"
+keywords = ["coffee while", "application", "running"]
+
+[[commands]]
+name = "schedules"
+title = "Schedule Caffeination"
+mode = "view"
+keywords = ["coffee schedule", "weekdays", "recurring"]
+
+[[commands]]
+name = "blockers"
+title = "Show Sleep Blockers"
+mode = "view"
+keywords = ["coffee blockers", "power assertions", "pmset"]
+
+[[commands]]
+name = "settings"
+title = "Coffee Settings"
+mode = "view"
+keywords = ["coffee menu bar", "display sleep", "disk"]

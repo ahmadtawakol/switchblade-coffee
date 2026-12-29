@@ -1,0 +1,16 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.b2-link-*/
+.build/
+dist/
+*.zip
+*.log
+/CoffeeHelper
+/plugin/plugin.wasm
+local.key
+port
+schedule.json
+menu-enabled
+.switchblade-coffee
+*.plist

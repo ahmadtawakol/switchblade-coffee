@@ -1,0 +1,134 @@
+namespace coffee
+
+priv fn link(op: str, title: str, sub: str, icon: str, label: str) -> plugin.ListItem {
+    plugin.item(op, title, subtitle: sub.clone(), icon: icon.clone(), tint: "amber",
+        actions: [plugin.action(op, label, icon: icon.clone())])
+}
+
+// Switchblade carries the search field into child views. Ignore the old
+// page’s query so selecting a filtered command never hides the next page.
+priv fn filtered(s: State, items: Vec<plugin.ListItem>) -> Vec<plugin.ListItem> {
+    if s.query.is_empty() { return items.clone() }
+    let out: Vec<plugin.ListItem> = []
+    for it in items {
+        let text = std.text.lower("${it.title} ${it.subtitle} ${it.accessory}")
+        if text.contains(s.query) { out.push(it.clone()) }
+    }
+    out
+}
+
+priv fn dashboard(s: State) -> plugin.View {
+    if s.title == "Coffee" {
+        return plugin.list(items: [link("status", "Status unavailable", "Try again", "arrow.clockwise", "Refresh Status")],
+            placeholder: "Coffee", loading: s.pending is .Some)
+    }
+    let active = s.title == "Coffee On"
+    let external = s.title == "Coffee Ext."
+    let header = if s.title.is_empty() { "Checking Coffee…" }
+        else if external { "External caffeination" } else if active { "Caffeinated" } else { "Decaffeinated" }
+    let note = if s.title.is_empty() { "" } else if external { s.value.clone() }
+        else if active { s.value.clone() } else { "No active session" }
+    let top = plugin.item("now", header, subtitle: note,
+        accessory: if active { s.detail.clone() } else if external { "Coffee is off" } else { "" },
+        icon: if active { "checkmark.circle.fill" } else if external { "bolt.fill" } else { "circle.fill" },
+        tint: if active { "green" } else { "amber" },
+        actions: [plugin.action("status", "Refresh Status", icon: "arrow.clockwise")])
+    let tools: Vec<plugin.ListItem> = [top]
+    if active {
+        tools.push(link("stop", "Decaffeinate", "End session", "stop.circle.fill", "Stop Coffee"))
+    } else {
+        tools.push(link("start", "Caffeinate", "Until you stop it", "play.circle.fill", "Start Coffee"))
+    }
+    tools.push(link("for", "Caffeinate For…", "Choose a duration", "timer", "Set Duration"))
+    tools.push(link("until", "Caffeinate Until…", "Choose a local time", "clock", "Set End Time"))
+    tools.push(link("apps", "Caffeinate While…", "Choose a running app", "macwindow", "Choose App"))
+    tools.push(link("schedules", "Schedule Caffeination", "Weekly hours", "calendar", "Manage Schedule"))
+    tools.push(link("blockers", "Show Sleep Blockers", "Mac and display", "list.bullet", "View Blockers"))
+    tools.push(link("settings", "Coffee Settings", "Power, battery and menu bar", "gearshape", "Open Settings"))
+    let quick: Vec<plugin.ListItem> = []
+    for time in ["10m", "30m", "1h", "2h", "4h", "8h", "12h"] {
+        quick.push(plugin.item(time, "Caffeinate for $time", icon: "hourglass", tint: "amber",
+            actions: [plugin.action("duration", if active { "Replace Session" } else { "Start" })]))
+    }
+    let reset = !read_op(s.op) && s.query.is_empty()
+    plugin.list(selected: if reset { .Some("now") } else { .None }, sections: [plugin.section("Coffee", filtered(s, tools)), plugin.section("Quick durations", filtered(s, quick))],
+        filter: .Plugin, placeholder: "Filter Coffee actions or durations…", loading: s.pending is .Some, error: s.error.clone())
+}
+
+priv fn text_field(id: str, label: str, hint: str) -> plugin.FormField {
+    .Text { id: id.clone(), label: label.clone(), placeholder: hint.clone(), value: "", error: "" }
+}
+
+priv fn settings(s: State) -> plugin.View {
+    let modes: Vec<plugin.ListItem> = []
+    for code in ["dmi", "di", "i", "mi"] {
+        let title = if code == "dmi" { "Mac, display and disk" } else if code == "di" { "Mac and display" }
+            else if code == "mi" { "Mac and disk" } else { "Mac only" }
+        let detail = if code.contains("d") { "Keep the screen on" } else { "Allow display sleep" }
+        let chosen = s.flags == code
+        modes.push(plugin.item(code, title, subtitle: detail, accessory: if chosen { "Selected" } else { "" },
+            icon: if chosen { "checkmark.circle.fill" } else { "display" }, tint: if chosen { "green" } else { "amber" },
+            actions: [plugin.action("options", "Choose Mode")]))
+    }
+    let bar = if s.menu { link("menu-off", "Hide Menu Bar Icon", "The root widget stays on", "menubar.rectangle", "Hide Icon") }
+        else { link("menu-on", "Show Menu Bar Icon", "Add optional controls to macOS", "menubar.rectangle", "Show Icon") }
+    let battery: Vec<plugin.ListItem> = [
+        link("limit", "Battery Cutoff", if s.limit == "off" { "Off" } else { "Stop below ${s.limit}%" }, "battery.100", "Set Limit"),
+        link("ignore-ac", "Ignore Cutoff on AC", if s.ignore_ac { "On" } else { "Off" }, "power", if s.ignore_ac { "Turn Off" } else { "Turn On" }),
+        link("adapter", "Caffeinate When Plugged In", if s.adapter { "On" } else { "Off" }, "bolt.fill", if s.adapter { "Turn Off" } else { "Turn On" }),
+    ]
+    plugin.list(sections: [plugin.section("Keep awake during sessions", filtered(s, modes)), plugin.section("Menu bar", filtered(s, [bar])), plugin.section("Power", filtered(s, battery))],
+        placeholder: "Coffee settings", filter: .Plugin, can_go_back: true, loading: s.pending is .Some, error: s.error.clone())
+}
+
+priv fn collection(s: State) -> plugin.View {
+    let plans = s.page == "schedules"
+    let apps = s.page == "apps"
+    let items: Vec<plugin.ListItem> = []
+    if plans {
+        items.push(link("schedule", "Add or Update Schedule", "One time range per day", "plus.circle", "Choose Days"))
+    }
+    for row in std.text.split(s.rows, "\n") {
+        let f = std.text.split(row, "\t")
+        if f.len() < 4 { continue }
+        let actions: Vec<plugin.Action> = []
+        if apps {
+            actions.push(plugin.action("while", "Until App Quits", icon: "macwindow"))
+        } else if plans {
+            if f[3] == "Paused" || f[3] == "Skipped" { actions.push(plugin.action("resume", "Resume", icon: "play.fill")) }
+            else { actions.push(plugin.action("pause", "Pause", icon: "pause.fill")) }
+            actions.push(plugin.action("delete", "Delete Schedule", icon: "trash", destructive: true, confirm: "Delete the ${f[0]} schedule?"))
+        } else { actions.push(plugin.action("blockers", "Refresh Blockers", icon: "arrow.clockwise")) }
+        items.push(plugin.item(f[0], f[1], subtitle: f[2].clone(), accessory: f[3].clone(),
+            icon: if apps { "macwindow" } else if plans { "calendar" } else { "bolt.fill" }, tint: "amber", actions: move actions))
+    }
+    let title = if apps { "Choose an app to stay awake until it quits…" } else if plans { "Filter weekly schedules…" } else { "Filter sleep blockers…" }
+    plugin.list(items: filtered(s, items), can_go_back: true, filter: .Plugin, placeholder: title, loading: s.pending is .Some, error: s.error.clone(),
+        empty: .Some(plugin.empty(if apps { "No running apps found" } else { "No matching blockers" })))
+}
+
+priv fn panel(s: State) -> plugin.View {
+    if s.page == "limit" {
+        return plugin.form([text_field("time", "Battery cutoff", "5, 10, …, 95 or off")],
+            title: "Stop Coffee below this battery level", submit_label: "Save", can_go_back: true, error: s.error.clone(), loading: s.pending is .Some)
+    }
+    if s.page == "for" || s.page == "until" {
+        let duration = s.page == "for"
+        let f = if duration { text_field("time", "Duration", "1h 30m, 45s or minutes") }
+            else { text_field("time", "Local time", "5pm, 17:30 or YYYY-MM-DD HH:mm") }
+        return plugin.form([f], title: if duration { "Caffeinate For" } else { "Caffeinate Until" },
+            submit_label: "Caffeinate", can_go_back: true, error: s.error.clone(), loading: s.pending is .Some)
+    }
+    if s.page == "schedule" {
+        return plugin.form([text_field("days", "Days", "Mon,Wed or weekdays, weekends, daily"),
+                text_field("begin", "Start", "09:00"), text_field("end", "End", "17:00")],
+            title: "Replace hours for selected days", submit_label: "Save Schedule", can_go_back: true, error: s.error.clone(), loading: s.pending is .Some)
+    }
+    if !s.error.is_empty() {
+        return plugin.list(items: [link(s.page, s.error, "Retry", "exclamationmark.triangle.fill", "Refresh")],
+            placeholder: "Coffee", can_go_back: s.page != "status")
+    }
+    if s.page == "settings" { return settings(s) }
+    if s.page != "status" { return collection(s) }
+    dashboard(s)
+}

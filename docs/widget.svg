@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="832" height="126" viewBox="0 0 832 126" role="img" aria-labelledby="title desc">
+  <title id="title">Coffee’s two widget states</title>
+  <desc id="desc">An outlined mug means Coffee Off. A filled amber mug means Coffee On, with an example end time of 17:30.</desc>
+  <defs>
+    <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#303038"/><stop offset="1" stop-color="#222229"/></linearGradient>
+    <g id="mug" stroke="#ffb457" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+      <path fill="none" d="M21 8h3a5.5 5.5 0 0 1 0 11h-3"/>
+      <path d="M2 5h19v16a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/>
+    </g>
+  </defs>
+  <rect width="832" height="126" rx="20" fill="#16161b"/>
+  <g fill="url(#panel)" stroke="#484851">
+    <rect x="22" y="26" width="382" height="74" rx="18"/>
+    <rect x="428" y="26" width="382" height="74" rx="18"/>
+  </g>
+  <use href="#mug" x="48" y="47" fill="none"/>
+  <use href="#mug" x="454" y="47" fill="#ffb457"/>
+  <g font-family="-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="21" fill="#f9f8fb" font-weight="600">
+    <text x="99" y="70">Coffee Off</text>
+    <text x="505" y="70">Coffee On</text>
+    <g font-size="18" font-weight="400" fill="#c3c2cc">
+      <text x="221" y="69">Decaffeinated</text>
+      <text x="628" y="69">Until 17:30</text>
+      <text x="782" y="69" text-anchor="end" font-size="15">30m left</text>
+    </g>
+  </g>
+</svg>

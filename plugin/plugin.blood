@@ -1,0 +1,235 @@
+/// Coffee for Switchblade. The helper owns every power assertion. Only a direct
+/// command, action or form submission may request a change. Widgets only read.
+namespace coffee
+
+priv const ORIGIN: str = "http://127.0.0.1:56631/"
+priv const LOCAL_KEY: str = "COFFEE_LOCAL_KEY_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+
+pub struct State {
+    pub widget: bool = false
+    pub icon_version: str = ""
+    pub page: str = "status"
+    pub pending: Option<plugin.ReqId> = .None
+    pub op: str = ""
+    pub title: str = ""
+    pub value: str = ""
+    pub detail: str = ""
+    pub summary: str = ""
+    pub error: str = ""
+    pub rows: str = ""
+    pub watch: str = "new"
+    pub menu: bool = false
+    pub flags: str = "dmi"
+    pub limit: str = "off"
+    pub adapter: bool = false
+    pub ignore_ac: bool = false
+    pub raw_query: str = ""
+    pub query_prefix: str = ""
+    pub query: str = ""
+    pub poll: Option<plugin.TimerId> = .None
+}
+
+priv fn read_op(op: str) -> bool {
+    op == "status" || op == "schedules" || op == "apps" || op == "blockers" || op == "settings"
+}
+
+priv fn change_page(mut s: State, page: str) {
+    if s.page == page { return }
+    s.page = page.clone()
+    s.query_prefix = s.raw_query.clone()
+    s.query = ""
+    s.rows = ""
+}
+
+priv fn cancel_read(mut s: State) needs { plugin.Http } {
+    if s.pending is .Some(id) && read_op(s.op) {
+        plugin.Http.cancel(id)
+        s.pending = .None
+    }
+}
+
+priv fn request(mut s: State, op: str, arg: str) needs { plugin.Http } {
+    if s.pending is .Some { return }
+    let read = read_op(op)
+    if s.widget && op != "status" { return }
+    s.error = ""
+    s.op = op.clone()
+    if read { change_page(mut s, op) }
+    let headers: Vec<plugin.Header> = [plugin.Header { name: "X-Coffee-Key", value: LOCAL_KEY }]
+    if s.widget {
+        headers.push(plugin.Header { name: "X-Coffee-Watch", value: s.watch.clone() })
+        if s.watch == "new" {
+            headers.push(plugin.Header { name: "X-Coffee-Icon", value: s.icon_version.clone() })
+        }
+    }
+    let req = plugin.HttpRequest {
+        method: if read { "GET" } else { "POST" },
+        url: "$ORIGIN$op",
+        headers: move headers,
+        body: std.bytes.of_str(arg),
+        timeout_ms: if s.widget && s.watch != "new" { 72000 } else { 3500 },
+    }
+    match try plugin.Http.send(req) {
+        .Ok(id) => s.pending = .Some(id)
+        .Err(e) => s.error = e.message("Cannot reach Coffee")
+    }
+}
+
+priv fn field(root: std.json.Value, key: str) -> str {
+    match (try root.get(key)).ok() {
+        .Some(std.json.Value.Str { value }) => value.clone()
+        _ => ""
+    }
+}
+
+priv fn receive(mut s: State, body: [u8]) {
+    let .Ok(root) = try std.json.decode_value_bytes(body, 5) else {
+        s.error = "Coffee returned an invalid response"
+        return
+    }
+    s.watch = field(root, "watch")
+    s.title = field(root, "title")
+    s.value = field(root, "value")
+    s.detail = field(root, "detail")
+    s.summary = field(root, "summary")
+    s.error = field(root, "error")
+    s.menu = field(root, "menu") == "on"
+    s.flags = field(root, "flags")
+    s.limit = field(root, "limit")
+    s.adapter = field(root, "adapter") == "on"
+    s.ignore_ac = field(root, "ignore-ac") == "on"
+    if !s.error.is_empty() { return }
+    if s.op == "schedule" || s.op == "pause" || s.op == "resume" || s.op == "delete" {
+        change_page(mut s, "schedules")
+    } else if s.op == "limit" || s.op == "adapter" || s.op == "ignore-ac" || s.op == "options" || s.op == "menu-on" || s.op == "menu-off" {
+        change_page(mut s, "settings")
+    } else if !read_op(s.op) {
+        change_page(mut s, "status")
+    }
+    s.rows = field(root, "rows")
+}
+
+priv fn input(fields: Vec<plugin.FieldEntry>, k: str) -> str {
+    for f in fields {
+        if f.id == k {
+            return match f.value {
+                .Text(v) => std.text.trim(v)
+                .Choice(v) => v.clone()
+                _ => ""
+            }
+        }
+    }
+    ""
+}
+
+priv fn navigate(mut s: State, target: str) needs { plugin.Http } {
+    if s.pending is .Some { return }
+    if target == "for" || target == "until" || target == "schedule" || target == "limit" {
+        change_page(mut s, target)
+        s.error = ""
+    } else {
+        request(mut s, target, "")
+    }
+}
+
+// Only report the icon variant selected by the running host. The helper
+// can then detect when a fresh card has picked up the latest manifest.
+pub fn init(ctx: plugin.InitContext) -> State needs { plugin.Http, plugin.Timer } {
+    let s = State { icon_version: if ctx.plugin.version.ends_with("+on") { "mug.fill" } else { "mug" } }
+    on(mut s, .Launch { trigger: ctx.trigger.clone(), selection: .None, now_ms: ctx.now_ms })
+    s
+}
+
+pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Http, plugin.Timer } {
+    match ev {
+        .Launch { trigger, .. } => {
+            s.widget = trigger is .Widget { .. }
+            let target = match trigger { .Command { name, .. } => name.clone(), _ => "status" }
+            if target == "toggle" {
+                // No-view keeps the host on Root until the helper resolves the
+                // destination. Only widget activations supply a state marker.
+                let arg = match trigger { .Command { arg, .. } => arg.clone(), _ => "" }
+                if arg == "widget:on" { request(mut s, "widget", "on") }
+                else if arg == "widget:off" { request(mut s, "widget", "off") }
+                else if arg.is_empty() { request(mut s, "toggle", "") }
+            } else {
+                navigate(mut s, target)
+                if !s.widget { s.poll = (try plugin.Timer.every(5000)).ok() }
+            }
+        }
+        .Suspend => {
+            if s.poll is .Some(timer) { plugin.Timer.cancel(timer) }
+            s.poll = .None
+        }
+        .Query { text, composing } => if !composing {
+            s.raw_query = text.clone()
+            if !text.starts_with(s.query_prefix) { s.query_prefix = "" }
+            s.query = std.text.lower(std.text.trim(text[s.query_prefix.len()..text.len()]))
+        }
+        .HttpDone { id, result } => {
+            if s.pending != .Some(id) { return }
+            s.pending = .None
+            match result {
+                .Ok(response) => {
+                    if response.status == 200 {
+                        receive(mut s, response.body)
+                        if s.widget && !s.watch.is_empty() && s.error.is_empty() {
+                            request(mut s, "status", "")
+                        }
+                    }
+                    else { s.error = "Coffee helper returned HTTP ${response.status}" }
+                }
+                .Err(_) => s.error = "Coffee helper unavailable. Press Return to retry."
+            }
+        }
+        .Action { id, item_id } => {
+            cancel_read(mut s)
+            if id == "adapter" { request(mut s, id, if s.adapter { "off" } else { "on" }) }
+            else if id == "ignore-ac" { request(mut s, id, if s.ignore_ac { "off" } else { "on" }) }
+            else if id == "duration" { request(mut s, "for", item_id) }
+            else if id == "while" || id == "pause" || id == "resume" || id == "delete" || id == "options" {
+                request(mut s, id, item_id)
+            } else { navigate(mut s, id) }
+        }
+        .Submit { fields } => {
+            let page = s.page.clone()
+            if page == "schedule" {
+                let days = input(fields, "days")
+                let begin = input(fields, "begin")
+                let end = input(fields, "end")
+                request(mut s, page, "$days $begin $end")
+            } else if page == "for" || page == "until" || page == "limit" { request(mut s, page, input(fields, "time")) }
+        }
+        .Back => {
+            cancel_read(mut s)
+            let target = if s.page == "schedule" { "schedules" } else if s.page == "limit" { "settings" } else { "status" }
+            navigate(mut s, target)
+        }
+        .Refresh { .. } => {
+            if read_op(s.page) { let op = s.page.clone(); request(mut s, op, "") }
+        }
+        .Tick { .. } => {
+            if s.page == "status" && s.error.is_empty() && !s.widget { request(mut s, "status", "") }
+        }
+        _ => ()
+    }
+}
+
+pub fn draw(s: State) -> plugin.View {
+    let loading = s.pending is .Some && s.title.is_empty()
+    if s.widget {
+        let title = if !s.error.is_empty() { "Coffee Offline" } else if s.title == "Coffee Ext." { "Coffee · External" } else if s.title.is_empty() { "Coffee" } else { s.title.clone() }
+        // On hosts with a restricted icon catalog, these fall back to
+        // the matching Swift-managed pack symbol.
+        let icon = if !s.error.is_empty() { "exclamationmark.triangle.fill" }
+            else if s.title == "Coffee" { "questionmark.circle" }
+            else if s.title == "Coffee On" { "mug.fill" } else { "mug" }
+        if !s.error.is_empty() { return plugin.widget(title, value: "Open for details", icon: icon, command: "status") }
+        if s.title == "Coffee On" || s.title == "Coffee Off" || s.title == "Coffee Ext." {
+            let marker = if s.title == "Coffee On" { "widget:on" } else { "widget:off" }
+            return plugin.widget(title, value: s.value.clone(), detail: s.detail.clone(), icon: icon, command: "toggle", arg: marker)
+        }
+        return plugin.widget(title, value: s.value.clone(), detail: s.detail.clone(), loading: loading, icon: icon, command: "status")
+    }
+    panel(s)
+}
