@@ -1,3 +1,5 @@
+[![Coffee for Switchblade. Keep your Mac awake. The Coffee controls show 30 minutes left in an active session.](docs/og.png)](#install-from-github)
+
 # Coffee for Switchblade
 
 Coffee is a [Switchblade](https://github.com/anomalyco/switchblade) plugin that keeps your Mac awake. Start with a simple toggle. Add the optional helper for timers, schedules and a live mug in the launcher.
