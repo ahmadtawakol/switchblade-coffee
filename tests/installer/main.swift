@@ -55,7 +55,7 @@ func runTest() throws {
         try? fm.removeItem(at: home)
     }
     let contents = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Contents")
-    let version = "1.7.0"
+    let version = "1.7.1"
     let sb = URL(fileURLWithPath: "/Applications/Switchblade.app/Contents/MacOS/switchblade")
     let setup = try CoffeeInstaller(home:home, contents:contents, version:version, switchblade:sb, agent:agent)
     let plugin = setup.target.appendingPathComponent("plugin.wasm")
@@ -339,7 +339,7 @@ func runPlanTest() throws {
     let store = plan.updater
     let saved = plan.core.folder.appendingPathComponent("schedule.json")
     let prefs = Data(#"{"flags":"di","days":{"Mon":{"from":540,"to":600,"paused":true}}}"#.utf8)
-    let oldVersion = "1.6.1"
+    let oldVersion = "1.7.0"
     let latest = try ReleaseFeed.Version(plan.version)
     let older = try ReleaseFeed.Version(oldVersion)
     precondition(latest > older)
@@ -407,10 +407,10 @@ func runPlanTest() throws {
         let info = store.app.appendingPathComponent("Contents/Info.plist")
         var settings = try PropertyListSerialization.propertyList(from:Data(contentsOf:info),format:nil) as! [String:Any]
         settings["CFBundleShortVersionString"] = oldVersion
-        settings["CFBundleVersion"] = "3"
+        settings["CFBundleVersion"] = "4"
         try PropertyListSerialization.data(fromPropertyList:settings, format:.xml, options:0).write(to:info,options:.atomic)
         let build = try ReleaseFeed.Build(app:store.app)
-        precondition(build.version == older && build.number == 3)
+        precondition(build.version == older && build.number == 4)
     }
 
     try verify(helper:false, updates:false)

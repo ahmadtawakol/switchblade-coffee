@@ -109,7 +109,7 @@ test('Status requests are idempotent, start and stop explicit, external state di
 });
 test('Ordinary Toggle is a one-shot no-view command with no widget argument',()=>{
   const manifest=readFileSync(new URL('../../plugin/switchblade.toml',import.meta.url),'utf8');
-  assert.match(manifest,/^version = "1\.7\.0\+off"$/m);
+  assert.match(manifest,/^version = "1\.7\.1\+off"$/m);
   const toggle=manifest.split('[[commands]]').find(entry=>/^name = "toggle"$/m.test(entry));
   assert.match(toggle,/^mode = "no-view"$/m);
   const c=launch('toggle');
@@ -143,17 +143,29 @@ test('All preset durations are sent exactly',()=>{
 });
 test('Battery cutoff, adapter and AC toggles round-trip helper responses',()=>{
   const c=launch('settings');c.respond(off);
-  assert.equal(c.item('limit').s,'Off');assert.equal(c.act('limit').t,'form');
+  const limitHint='End sessions and block new ones below this battery level';
+  const acHint='Allow Coffee below the cutoff while plugged in';
+  assert.equal(c.item('limit').s,limitHint);
+  assert.equal(c.item('limit').ac,'Off');
+  assert.equal(c.item('ignore-ac').s,acHint);
+  assert.equal(c.item('ignore-ac').ac,'Off');
+  assert.equal(c.act('limit').t,'form');
   c.submit({time:'101'});request(c,'POST','limit','101');
   assert.equal(c.respond({...off,error:'Bad percentage'}).er,'Bad percentage');
   c.submit({time:' 25 '});request(c,'POST','limit','25');
-  c.respond({...off,limit:'25'});assert.match(c.item('limit').s,/25%/);
+  c.respond({...off,limit:'25'});
+  assert.equal(c.item('limit').s,limitHint);
+  assert.equal(c.item('limit').ac,'25%');
   c.act('limit');c.submit({time:'off'});request(c,'POST','limit','off');c.respond(off);
   c.act('limit');c.send({t:'back'});request(c,'GET','settings');c.respond(off);
   for(const key of ['adapter','ignore-ac']){
     c.act(key);request(c,'POST',key,'on');c.respond({...off,[key]:'on'});
-    assert.equal(c.item(key).s,'On');
-    c.act(key);request(c,'POST',key,'off');c.respond(off);assert.equal(c.item(key).s,'Off');
+    const field=key==='ignore-ac'?'ac':'s';
+    assert.equal(c.item(key)[field],'On');
+    assert.equal(c.item('ignore-ac').s,acHint);
+    c.act(key);request(c,'POST',key,'off');c.respond(off);
+    assert.equal(c.item(key)[field],'Off');
+    assert.equal(c.item('ignore-ac').s,acHint);
   }
 });
 test('Filtered dashboard to app list, pending poll cancellation, stale response, suspend',()=>{
@@ -271,7 +283,7 @@ test('Mug is outlined when off, filled when on, and alert states keep their mean
 
 test('The root widget acknowledges the icon the host loaded, independently of the requested state',()=>{
   for(const [suffix, symbol, fixture] of [['off','mug',on],['on','mug.fill',off]]){
-    const c=launch('status','widget','1.7.0+'+suffix);
+    const c=launch('status','widget','1.7.1+'+suffix);
     assert.deepEqual(c.icons,[symbol]);
     c.respond({...fixture,watch:'1.2'});
     assert.deepEqual(c.icons,[symbol]);
@@ -294,11 +306,11 @@ test('No response hides advanced options and exposes a safe standalone toggle un
 
 // All updater requests are authenticated loopback messages in the mock ABI.
 // A check and a release install must each come from an explicit, visible row.
-const settings = {...off,version:'1.7.0',updateState:'idle',updateVersion:'',updateMessage:'',automaticUpdates:'off'};
+const settings = {...off,version:'1.7.1',updateState:'idle',updateVersion:'',updateMessage:'',automaticUpdates:'off'};
 const available = {...settings,updateState:'available',updateVersion:'1.10.0'};
 const checking = {...settings,updateState:'checking'};
 const installing = {...available,updateState:'installing'};
-function openSettings(reply=settings, version='1.7.0+off') {
+function openSettings(reply=settings, version='1.7.1+off') {
   const c=launch('settings','cmd',version);
   request(c,'GET','settings');
   c.respond(reply);
@@ -309,8 +321,8 @@ const forge=(c,id,item=id)=>c.send({t:'action',i:id,m:item});
 const dropped=c=>c.send({t:'hdone',i:c.http.at(-1).id,err:{k:'network'}});
 
 test('Full settings display the helper version and automatic setting, with a suffix-free plugin fallback',()=>{
-  for(const [reply,version] of [[off,'1.7.0'],[settings,'1.7.0'],[{...settings,version:'1.7.2+on'},'1.7.2']]){
-    const c=openSettings(reply,'1.7.0+on');
+  for(const [reply,version] of [[off,'1.7.1'],[settings,'1.7.1'],[{...settings,version:'1.7.2+on'},'1.7.2']]){
+    const c=openSettings(reply,'1.7.1+on');
     assert.equal(c.item('check-update').t,'Check for Updates');
     assert.equal(c.item('check-update').ac,'Installed '+version);
     assert(!c.rows().some(r=>r.i==='install-update'));
@@ -351,7 +363,7 @@ test('Available release is a separate action with the exact target and success r
   c.respond(available);
   assert.equal(c.item('install-update').t,'Update to 1.10.0');
   assert.equal(c.item('check-update').a[0].i,'check-update');
-  assert.equal(c.item('check-update').ac,'Installed 1.7.0');
+  assert.equal(c.item('check-update').ac,'Installed 1.7.1');
   c.send(tick);assert.equal(c.http.length,2);
   const progress=c.act('install-update');assert(progress.ld);
   assert.equal(progress.sl,'check-update');
@@ -374,7 +386,7 @@ test('Helper restart recovers using reads only, with success confirmed by the ne
     const c=openSettings(available);
     c.act('install-update');
     if(lostPost)dropped(c);else c.respond({...installing,updateVersion:''});
-    for(const interrupt of [()=>c.respond({...off,version:'1.7.0',reserved:'yes'}),()=>c.respond('',503),()=>c.respond('{'),()=>dropped(c)]){
+    for(const interrupt of [()=>c.respond({...off,version:'1.7.1',reserved:'yes'}),()=>c.respond('',503),()=>c.respond('{'),()=>dropped(c)]){
       c.send(tick);request(c,'GET','settings');
       interrupt();
       assert.match(c.item('check-update').s,/Reconnecting/);
@@ -400,7 +412,7 @@ test('No false success when old helper returns, bounded retries and read-only re
   c.act('check-update');request(c,'GET','settings');
   c.respond(settings);
   assert.match(c.item('check-update').s,/confirm/);
-  assert.equal(c.item('check-update').ac,'Installed 1.7.0');
+  assert.equal(c.item('check-update').ac,'Installed 1.7.1');
   assert.deepEqual(posts(c),[['install-update','1.10.0']]);
 });
 
@@ -443,7 +455,7 @@ test('Only visible settings items can trigger updates, and arbitrary versions ne
   assert.equal(c.http.length,1);
   c.send({t:'back'});request(c,'GET','status');c.respond(available);
   forge(c,'install-update');forge(c,'check-update');assert.deepEqual(posts(c),[]);
-  for(const version of ['','1.7.0','1.6.9','1.8','v1.8.0','1.8.0+on','01.8.0','1.8.0-beta','1.8.0/other','1.8.0\n']){
+  for(const version of ['','1.7.1','1.6.9','1.8','v1.8.0','1.8.0+on','01.8.0','1.8.0-beta','1.8.0/other','1.8.0\n']){
     const invalid=openSettings({...available,updateVersion:version});
     assert(!invalid.rows().some(r=>r.i==='install-update'),version);
     forge(invalid,'install-update');

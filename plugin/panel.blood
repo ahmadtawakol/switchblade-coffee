@@ -112,8 +112,16 @@ priv fn settings(s: State) -> plugin.View {
     let bar = if s.menu { link("menu-off", "Hide Menu Bar Icon", "The root widget stays on", "menubar.rectangle", "Hide Icon") }
         else { link("menu-on", "Show Menu Bar Icon", "Add optional controls to macOS", "menubar.rectangle", "Show Icon") }
     let battery: Vec<plugin.ListItem> = [
-        link("limit", "Battery Cutoff", if s.limit == "off" { "Off" } else { "Stop below ${s.limit}%" }, "battery.100", "Set Limit"),
-        link("ignore-ac", "Ignore Cutoff on AC", if s.ignore_ac { "On" } else { "Off" }, "power", if s.ignore_ac { "Turn Off" } else { "Turn On" }),
+        plugin.item("limit", "Battery Cutoff",
+            subtitle: "End sessions and block new ones below this battery level",
+            accessory: if s.limit == "off" { "Off" } else { "${s.limit}%" },
+            icon: "battery.100", tint: "amber",
+            actions: [plugin.action("limit", "Set Limit", icon: "battery.100")]),
+        plugin.item("ignore-ac", "Ignore Cutoff on AC",
+            subtitle: "Allow Coffee below the cutoff while plugged in",
+            accessory: if s.ignore_ac { "On" } else { "Off" },
+            icon: "power", tint: "amber",
+            actions: [plugin.action("ignore-ac", if s.ignore_ac { "Turn Off" } else { "Turn On" }, icon: "power")]),
         link("adapter", "Caffeinate When Plugged In", if s.adapter { "On" } else { "Off" }, "bolt.fill", if s.adapter { "Turn Off" } else { "Turn On" }),
     ]
     // Moving focus to the status item as the install action goes away keeps

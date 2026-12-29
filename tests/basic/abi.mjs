@@ -41,7 +41,7 @@ function decode(b){
 export const binary = readFileSync(new URL('../../basic/plugin.wasm',import.meta.url));
 const wasm=new WebAssembly.Module(binary);
 
-export function launch(name='status', {type='cmd', arg='', store=new Map(), deny=[], version='1.7.0'}={}){
+export function launch(name='status', {type='cmd', arg='', store=new Map(), deny=[], version='1.7.1'}={}){
   let input,reply,output,pure=false;
   const opened=[],calls=[],http=[],canceled=[];
   const mem=(p,n)=>Buffer.from(api.memory.buffer,p,n);

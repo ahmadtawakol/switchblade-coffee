@@ -99,6 +99,11 @@ Confirm your choices, then reopen the launcher. With both switches off, no nativ
 
 The default session keeps the Mac, display and disk awake. For a long download, choose **Coffee Settings → Mac only** to let the screen turn off. The menu-bar mug, battery cutoff and power automation start disabled.
 
+Under **Coffee Settings → Power**, the two cutoff settings work together.
+
+- **Battery Cutoff** ends active Coffee sessions and blocks new ones below the percentage you choose. For example, a 20% cutoff allows sessions at 20% and stops them at 19%. Enter a number from 5 to 95 in steps of 5, or `off`.
+- **Ignore Cutoff on AC** lets Coffee run below that percentage while your Mac is plugged in. Unplugging restores the cutoff. This option does nothing when Battery Cutoff is off. **Caffeinate When Plugged In** controls whether connecting power starts a session.
+
 A manual session takes precedence over a schedule. Stopping during a scheduled interval skips that interval for today. A schedule won’t wake a sleeping Mac. Coffee doesn't change the system’s sleep timers.
 
 ## Update or remove
@@ -112,7 +117,7 @@ Open **Coffee Settings → Check for Updates** to see the installed version and 
 
 If you’re upgrading from a release before 1.7.0, [download Coffee Installer](https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip) and choose **Update Coffee**. Running the GitHub install command over a helper installation replaces the paired plugin with Basic.
 
-To change options, open Coffee Installer. Switching off **Coffee Helper** restores Basic. Turning off **Automatic Updates** removes the scheduled job.
+To change what runs on your Mac, select **Coffee Settings → Helper and Automatic Updates…** to download Coffee Installer. Open the installer to change either option. Switching off **Coffee Helper** restores Basic. Turning off **Automatic Updates** removes the scheduled job.
 
 For a Basic-only install with no optional jobs, run `/Applications/Switchblade.app/Contents/MacOS/switchblade ext remove coffee`. If you have enabled either option, choose **Remove Coffee…** in Coffee Installer so the jobs are removed as well. Saved schedules and power preferences survive removal.
 

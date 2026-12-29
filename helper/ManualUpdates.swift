@@ -4,8 +4,8 @@ import Foundation
 // Only authenticated Settings actions reach this object on the main thread.
 // Keep network I/O and Gatekeeper checks off the widget and power event loop.
 final class ManualUpdates {
-    static let version = "1.7.0"
-    static let build = "4"
+    static let version = "1.7.1"
+    static let build = "5"
     private let executable: URL
     private let home: URL
     private let lookup: (ReleaseFeed.Version) throws -> ReleaseFeed.Offer?
