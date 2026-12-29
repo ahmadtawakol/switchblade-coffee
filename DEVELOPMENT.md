@@ -1,12 +1,10 @@
-# Build and test Coffee
+# Building and distributing Coffee
 
-The release ZIP already has the unconfigured WebAssembly module. End users can [install from a release](README.md#install) without the Blood compiler or Node.js.
+The [user installation](README.md#install) is a double-click Mac app. Only maintainers need build tools. This project targets Apple silicon and macOS 15 or later.
 
-## Source checkout
+## Local build
 
-Use macOS 15 or later on Apple silicon with Xcode Command Line Tools, Python 3.9+, Git, Node.js 20+ and a `wasm-ld` executable on your PATH. Install [Switchblade](https://github.com/anomalyco/switchblade) in Applications for its validator. If you use Homebrew, `brew install lld` provides the linker.
-
-From the Coffee repository root, prepare the matching Switchblade SDK in a separate folder. The toolchain script downloads and verifies the pinned Blood compiler.
+Use Xcode or Apple’s Command Line Tools, Python 3.9+, Git, Node.js 20+, `wasm-ld` on PATH and Switchblade in Applications. The pinned Switchblade SDK builds the WebAssembly module. Its toolchain script downloads and verifies Blood 0.0.26.
 
 ```sh
 export SWITCHBLADE_REPO="$(mktemp -d)/switchblade"
@@ -15,21 +13,26 @@ git -C "$SWITCHBLADE_REPO" checkout --detach 5c9960ff1a4a5554598df506c7092086f96
 bash "$SWITCHBLADE_REPO/scripts/install-toolchain.sh" macos-arm64
 bash build.sh
 bash test.sh
+bash scripts/build-installer.sh preview
+bash scripts/test-installer.sh
 ```
 
-`build.sh` compiles the plugin into `plugin/plugin.wasm`, validates a temporary paired copy and builds the native helper in a temporary directory. Run `python3 install.py install` separately to install it. The installer also compiles the helper locally. It requires the normal Switchblade profile and refuses to replace an active managed session.
+The preview is ad-hoc signed for local review. Do not distribute the preview or use it to judge Gatekeeper’s treatment of a downloaded release.
 
-## Tests
+## Packages and tests
 
-- **Installer** — isolated homes and fake service responses for fresh installs, upgrades, rollback, validation, permissions and removal. No real login items change.
-- **WebAssembly** — Node loads the actual module and mocks Switchblade’s CBOR host. Tests exercise widget updates, activation, lists, settings and forms.
-- **Swift** — tests create short-lived local sleep assertions with temporary settings. They verify expiry, schedules, external ownership, simulated battery transitions, mug symbols, and click geometry. They do not require toggling a running user’s Keep Awake setting.
+- **Plugin** — The schema 2 manifest, WebAssembly source and controls live in `plugin/`. Node runs the compiled module against a CBOR host fixture. Never copy a live module back to this folder. It contains a private key.
+- **Helper** — Swift engine tests create temporary power assertions. Battery, scheduling, icon and widget tests use temporary settings. The helper is embedded as a separate signed executable in the installer.
+- **Native installer** — SwiftUI in `Installer/` installs, updates and removes the paired files. It validates the staged plugin with Switchblade and restores the previous helper and files if an upgrade fails. The integration test extracts the ZIP, verifies signatures and runtime dependencies, and exercises the installer using a temporary home with the real helper. A test driver replaces launchctl. Runtime checks use an empty tool search path.
+- **Source installation** — `python3 install.py check` compiles the helper locally and validates a temporary plugin. The developer-only verbs `install`, `status` and `remove` are still available after building the module. The Python installer tests use a disposable home and fake service responses.
+- **Download shortcut** — `setup/switchblade.toml` is a separate URL-only schema 1 extension. Its only command opens the release ZIP for the corresponding tag. The slug `coffee-setup` prevents a shortcut install from overwriting an existing `coffee` plugin.
 
-## Release checklist
+## Prepare a public release
 
-1. Start from a clean checkout. Confirm the version in the manifest matches the installer, mug updater, tests and documentation.
-2. Build and test as above. Never copy a module from a live installation.
-3. Run `python3 scripts/package.py`. It creates an allowlisted ZIP and matching SHA-256 file under `dist/`.
-4. From `dist/`, run `shasum -a 256 -c Coffee-1.5.1-macOS-arm64.zip.sha256`. Unzip into a clean folder and run `python3 install.py check` there.
-5. On a separate test account, verify fresh install, both mug states, controls, update and removal. Confirm the original power settings remain unchanged.
-6. Use the versioned ZIP and checksum as the release assets. The standard Switchblade two-file install route cannot configure the helper. Do not attach a paired module or its key.
+1. Set the same version in the plugin, native installer, helper, source installer, tests and setup shortcut. Check the GitHub owner, repository, tag and asset name. Start with a clean checkout and run all local build and test steps.
+2. Set `COFFEE_SIGN_IDENTITY` to the full Developer ID Application identity. Run `bash scripts/build-installer.sh release`. The script signs the nested helper first, then signs the outer app with the hardened runtime and secure timestamps. It does not upload anything.
+3. Verify the signed ZIP with `bash scripts/test-installer.sh dist/release/Coffee-Installer-for-notarization.zip`. With the publisher’s approval, submit that archive to Apple using `asc notarization submit --file dist/release/Coffee-Installer-for-notarization.zip --wait` or Apple’s notarytool. Review the result before continuing.
+4. After Apple accepts the submission, run `bash scripts/finalize-release.sh`. This contacts Apple to staple the ticket, verifies Gatekeeper assessment, repacks the ticketed app and generates checksums. Test a quarantined download in a clean Mac account with actual login-item registration, upgrade and removal.
+5. For the matching GitHub release, attach only `dist/public/Coffee-Installer-macOS.zip`, `dist/public/switchblade.toml` and `dist/public/SHA256SUMS`. The ZIP name must stay fixed for the README’s latest-release link. The public manifest must be the download shortcut. Keep the paired plugin and login helper out of raw release assets.
+
+See [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and [GitHub release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases).

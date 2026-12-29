@@ -1,6 +1,6 @@
 # Coffee for Switchblade
 
-Keep your Mac awake for a download, a presentation, or as long as an app is running. Coffee adds a mug to [Switchblade](https://github.com/anomalyco/switchblade) so you can see what’s active and stop it from the launcher.
+Coffee is a [Switchblade](https://github.com/anomalyco/switchblade) plugin that keeps your Mac awake for a download, a presentation, or as long as an app is running.
 
 ![Coffee widget illustration. An outlined mug means off. A filled mug shows an active timer.](docs/widget.svg)
 
@@ -8,21 +8,29 @@ Keep your Mac awake for a download, a presentation, or as long as an app is runn
 
 ## Install
 
-You’ll need an Apple silicon Mac running macOS 15 or later, Switchblade in Applications, Python 3.9 or later and [Apple’s Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) or Xcode. Coffee was tested with Switchblade 0.1.4.
+**[Download Coffee Installer for Mac](https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip)** · [All releases](https://github.com/ahmadtawakol/switchblade-coffee/releases)
 
-1. Open **Releases** on GitHub. Download **Coffee-1.5.1-macOS-arm64.zip** and unzip it. GitHub’s automatic source archives require an [additional build step](DEVELOPMENT.md).
-2. In Terminal, type `cd` followed by a space, drag in the extracted folder, then press Return.
-3. Run the installer as your normal user.
+Requires an Apple silicon Mac running macOS 15 or later and Switchblade in Applications. Coffee was tested with Switchblade 0.1.4. You can install it without Xcode, Apple’s Command Line Tools, Python, Homebrew or Terminal.
+
+1. Unzip **Coffee-Installer-macOS.zip** and double-click **Coffee Installer**.
+2. Click **Install Coffee**. The app installs the plugin and a per-user login helper.
+3. Open Switchblade and search for **Coffee**. Clear the search to see the mug.
+
+If all three widget slots are occupied, disable an unused card in Switchblade’s **Widgets** settings. Keep Coffee Installer or download it again to update or remove Coffee.
+
+### Why a helper?
+
+The plugin draws the controls and widget. The included helper starts macOS’s `caffeinate` tool and manages timers, schedules, app-based sessions and battery limits even when the launcher is closed. The installer connects the two automatically for your account.
+
+### Optional Switchblade download shortcut
+
+If you prefer the Switchblade CLI, you can install the **Download Coffee Installer** shortcut from GitHub.
 
 ```sh
-python3 install.py install
+/Applications/Switchblade.app/Contents/MacOS/switchblade ext install github:ahmadtawakol/switchblade-coffee
 ```
 
-4. Open Switchblade and search for **Coffee**. Clear the search to see the mug. If the three widget slots are occupied, disable an unused card in Switchblade’s **Widgets** settings.
-
-If you need Apple’s tools, run `xcode-select --install` and finish installation before step 3. You can preview the build and validation without installing with `python3 install.py check`.
-
-The ZIP contains a prebuilt WebAssembly plugin and Swift source. The installer compiles the helper locally and sets up a per-user login item. Switchblade’s `ext install` command alone cannot install the helper or pair it with the plugin. Coffee requires no administrator password.
+Run **Download Coffee Installer** from Switchblade, then open the downloaded installer and click **Install Coffee**. The CLI adds only a download shortcut. Switchblade’s GitHub installer cannot register a native helper. The shortcut is independent of Coffee and can be removed with `/Applications/Switchblade.app/Contents/MacOS/switchblade ext remove coffee-setup`.
 
 ## Choose when your Mac can sleep
 
@@ -44,15 +52,7 @@ A manual session takes precedence over a schedule. Stopping during a scheduled i
 
 ## Update or remove
 
-Run these commands from an extracted release folder.
-
-| Task | Command |
-| --- | --- |
-| Check the running helper | `python3 install.py status` |
-| Update after ending your active Coffee session | `python3 install.py install` |
-| Stop the helper and remove the extension and login item | `python3 install.py remove` |
-
-Removal preserves saved schedules and power preferences. Deleting only the plugin folder leaves the helper running.
+Open the latest **Coffee Installer**. Choose **Update Coffee** after ending an active Coffee session, or choose **Remove…** and confirm. Removal stops the helper, removes the login item and plugin, and preserves saved schedules and power preferences. Removing only the plugin folder leaves the helper running.
 
 ## How it works
 
@@ -62,8 +62,8 @@ Switchblade currently sends one activation for the whole widget. On activation, 
 
 ## Troubleshooting
 
-- **Coffee Offline** — Run the status command above and check **System Settings → General → Login Items & Extensions**. If necessary, reinstall from a clean release.
-- **Unknown icon warning** — Switchblade 0.1.4 may warn about `mug` and `mug.fill`. Both are native macOS symbols. Look for the successful validation message.
+- **Coffee Offline** — Check **System Settings → General → Login Items & Extensions**. Reopen Coffee Installer if you need to update or remove Coffee.
+- **Unknown icon warning** — Switchblade 0.1.4 may warn about `mug` and `mug.fill`. Both are native macOS symbols.
 - **No widget** — Try searching for **Coffee**, make sure Coffee is enabled in Switchblade’s Extensions settings, and check the three-slot limit.
 - **The mug opens controls** — Use **Toggle Caffeinate** directly. If reporting this, include macOS and Switchblade versions and your launcher size. Please keep local keys and installed files private.
 
