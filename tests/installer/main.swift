@@ -55,7 +55,7 @@ func runTest() throws {
         try? fm.removeItem(at: home)
     }
     let contents = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Contents")
-    let version = "1.6.0"
+    let version = "1.6.1"
     let sb = URL(fileURLWithPath: "/Applications/Switchblade.app/Contents/MacOS/switchblade")
     let setup = try CoffeeInstaller(home:home, contents:contents, version:version, switchblade:sb, agent:agent)
     let plugin = setup.target.appendingPathComponent("plugin.wasm")
@@ -134,6 +134,184 @@ func runTest() throws {
     print("Conflict checks, upgrade, rollback and removal with preserved preferences passed.")
 }
 
+// Exercise only the freshly paired helper started by the fixture. Its child
+// assertions end with the test process, even if the requested time is longer.
+func startFixtureSession(_ plan: SetupPlan, duration: String) throws -> LocalPair {
+    let key = try String(contentsOf:plan.core.folder.appendingPathComponent("local.key"), encoding:.utf8)
+    let port = try String(contentsOf:plan.core.folder.appendingPathComponent("port"), encoding:.utf8)
+    let pair = try LocalPair(port:port,key:key)
+    var request = URLRequest(url:URL(string:"http://127.0.0.1:\(port)/for")!)
+    request.httpMethod = "POST"
+    request.httpBody = Data(duration.utf8)
+    request.setValue(key,forHTTPHeaderField:"X-Coffee-Key")
+    let finished = DispatchSemaphore(value:0)
+    let session = URLSession(configuration:.ephemeral)
+    session.dataTask(with:request) { _, response, error in
+        precondition(error == nil && (response as? HTTPURLResponse)?.statusCode == 200)
+        finished.signal()
+    }.resume()
+    precondition(finished.wait(timeout:.now() + 3) == .success)
+    session.finishTasksAndInvalidate()
+    let active = try pair.managed()
+    precondition(active)
+    return pair
+}
+
+func runFirstSetupTest() throws {
+    let fm = FileManager.default
+    let app = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
+    let basic = app.appendingPathComponent("Contents/Resources/basic")
+    let manifest = "switchblade.toml", module = "plugin.wasm"
+
+    func command(_ helper: Bool, _ automatic: Bool) throws -> SetupCommand {
+        try SetupCommand(arguments:["--setup", "--helper", helper ? "on" : "off",
+                                    "--updates", automatic ? "on" : "off"])
+    }
+    for invalid in [
+        [], ["--setup"], ["--helper","on","--updates","off"],
+        ["--setup","--helper","on"], ["--setup","--updates","on"],
+        ["--setup","--updates","on","--helper","off"],
+        ["--setup","--helper","on","--helper","off"],
+        ["--setup","--helper","yes","--updates","off"],
+        ["--setup","--helper","on","--updates","ON"],
+        ["--setup","--helper","off","--updates",""],
+        ["--setup","--helper","on","--updates","off","--force"],
+        ["--check-for-updates","--helper","on","--updates","off"]
+    ] {
+        requireFailure { _ = try SetupCommand(arguments:invalid) }
+    }
+
+    // Every case gets its own copy of the two public assets and both fake
+    // services. No real LaunchAgent registration, scheduled job or download.
+    func fixture(basicInstalled: Bool = true,
+                 _ exercise: (SetupPlan, TestAgent, TestUpdater) throws -> Void) throws {
+        let home = fm.temporaryDirectory.appendingPathComponent("Coffee CLI " + UUID().uuidString)
+        try fm.createDirectory(at:home,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        let helper = TestAgent(home), updates = TestUpdater()
+        defer {
+            try? helper.stop()
+            try? fm.removeItem(at:home)
+        }
+        if basicInstalled {
+            let target = home.appendingPathComponent(".config/switchblade/extensions/coffee")
+            try fm.createDirectory(at:target,withIntermediateDirectories:true)
+            for name in [manifest,module] {
+                try fm.copyItem(at:basic.appendingPathComponent(name),to:target.appendingPathComponent(name))
+            }
+        }
+        try exercise(SetupPlan(home:home,app:app,agent:helper,updates:updates),helper,updates)
+    }
+    func verifyBasic(_ plan: SetupPlan) throws {
+        let names = try fm.contentsOfDirectory(atPath:plan.core.target.path)
+        precondition(Set(names) == Set([manifest,module]))
+        for name in names {
+            let expected = try Data(contentsOf:basic.appendingPathComponent(name))
+            let installed = try Data(contentsOf:plan.core.target.appendingPathComponent(name))
+            precondition(installed == expected)
+        }
+    }
+
+    let both = try command(true,true)
+    for enableHelper in [false,true] {
+        for automatic in [false,true] {
+            try fixture { plan, helper, updates in
+                let choice = try command(enableHelper,automatic)
+                try choice.apply(to:plan)
+                precondition(plan.helperInstalled == enableHelper && plan.basicInstalled == !enableHelper)
+                precondition(plan.updatesEnabled == automatic && updates.active == automatic)
+                precondition(helper.starts == (enableHelper ? 1 : 0) && updates.starts == (automatic ? 1 : 0))
+                let pid = helper.process?.processIdentifier
+                if enableHelper {
+                    precondition(helper.process?.isRunning == true)
+                } else {
+                    try verifyBasic(plan)
+                    precondition(!fm.fileExists(atPath:plan.core.plist.path))
+                }
+                guard enableHelper || automatic else { return }
+                requireFailure { try choice.apply(to:plan) }
+                // An attempt to add the other option must not undo the first.
+                if enableHelper != automatic {
+                    requireFailure { try command(!enableHelper,!automatic).apply(to:plan) }
+                }
+                precondition(helper.process?.processIdentifier == pid && updates.active == automatic)
+                precondition(helper.starts == (enableHelper ? 1 : 0) && updates.stops == 0)
+                if enableHelper && !automatic {
+                    let pair = try startFixtureSession(plan,duration:"10s")
+                    requireFailure { try command(false,true).apply(to:plan) }
+                    let stillActive = try pair.managed()
+                    precondition(stillActive && helper.process?.processIdentifier == pid && updates.starts == 0)
+                }
+            }
+        }
+    }
+
+    try fixture(basicInstalled:false) { plan, helper, updates in
+        requireFailure { try both.apply(to:plan) }
+        precondition(!plan.core.installed && helper.starts == 0 && updates.starts == 0)
+    }
+    for name in [manifest,module] {
+        try fixture { plan, helper, updates in
+            let path = plan.core.target.appendingPathComponent(name)
+            var edited = try Data(contentsOf:path)
+            edited.append(contentsOf:name == manifest ? Array("\n# custom\n".utf8) : [0,1,0])
+            try edited.write(to:path,options:.atomic)
+            requireFailure { try both.apply(to:plan) }
+            let after = try Data(contentsOf:path)
+            precondition(after == edited && helper.starts == 0 && updates.starts == 0)
+        }
+    }
+    try fixture { plan, helper, updates in
+        let extra = plan.core.target.appendingPathComponent("unrelated.txt")
+        try Data("keep me".utf8).write(to:extra)
+        requireFailure { try both.apply(to:plan) }
+        precondition(fm.fileExists(atPath:extra.path) && helper.starts == 0 && updates.starts == 0)
+    }
+    // Existing job definitions are not fresh installations, even if the
+    // user disabled them and neither service is loaded.
+    for helperLabel in [false,true] {
+        try fixture { plan, helper, updates in
+            let plist = helperLabel ? plan.core.plist : plan.updater.plist
+            let updater = plan.updater.app.appendingPathComponent("Contents/MacOS/CoffeeInstaller")
+            let fields: [String:Any] = [
+                "Label":helperLabel ? CoffeeInstaller.label : UpdateStore.label,
+                "ProgramArguments":helperLabel ? [plan.core.helper.path] : [updater.path,"--check-for-updates"]
+            ]
+            let original = try PropertyListSerialization.data(fromPropertyList:fields,format:.xml,options:0)
+            try fm.createDirectory(at:plist.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try original.write(to:plist)
+            requireFailure { try both.apply(to:plan) }
+            let after = try Data(contentsOf:plist)
+            precondition(after == original && helper.starts == 0 && updates.starts == 0)
+            try verifyBasic(plan)
+        }
+    }
+    // A pre-existing loaded job must never be adopted, even with no plist.
+    for helperLabel in [false,true] {
+        try fixture { plan, _, updates in
+            let existing = TestUpdater()
+            existing.active = true
+            let occupied = try SetupPlan(home:plan.home, app:app,
+                                         agent:helperLabel ? existing : TestUpdater(),
+                                         updates:helperLabel ? updates : existing)
+            requireFailure { try both.apply(to:occupied) }
+            precondition(existing.active && existing.stops == 0 && existing.starts == 0)
+            try verifyBasic(plan)
+        }
+    }
+    try fixture { plan, helper, updates in
+        helper.failNext = true
+        requireFailure { try both.apply(to:plan) }
+        precondition(!helper.failNext && helper.process == nil && !updates.active)
+        precondition(!plan.helperInstalled && !plan.updatesEnabled)
+        for file in [plan.core.plist,plan.core.helper,plan.updater.plist,plan.updater.app,
+                     plan.core.folder.appendingPathComponent("local.key"),plan.core.folder.appendingPathComponent("port")] {
+            precondition(!fm.fileExists(atPath:file.path))
+        }
+        try verifyBasic(plan)
+    }
+    print("First setup arguments, all four choices, existing jobs, active sessions, conflicts and rollback passed.")
+}
+
 func runPlanTest() throws {
     let fm = FileManager.default
     let home = fm.temporaryDirectory.appendingPathComponent("Coffee Plan " + UUID().uuidString)
@@ -161,7 +339,7 @@ func runPlanTest() throws {
     let store = plan.updater
     let saved = plan.core.folder.appendingPathComponent("schedule.json")
     let prefs = Data(#"{"flags":"di","days":{"Mon":{"from":540,"to":600,"paused":true}}}"#.utf8)
-    let oldVersion = "1.5.1"
+    let oldVersion = "1.6.0"
     let latest = try ReleaseFeed.Version(plan.version)
     let older = try ReleaseFeed.Version(oldVersion)
     precondition(latest > older)
@@ -229,10 +407,10 @@ func runPlanTest() throws {
         let info = store.app.appendingPathComponent("Contents/Info.plist")
         var settings = try PropertyListSerialization.propertyList(from:Data(contentsOf:info),format:nil) as! [String:Any]
         settings["CFBundleShortVersionString"] = oldVersion
-        settings["CFBundleVersion"] = "1"
+        settings["CFBundleVersion"] = "2"
         try PropertyListSerialization.data(fromPropertyList:settings, format:.xml, options:0).write(to:info,options:.atomic)
         let build = try ReleaseFeed.Build(app:store.app)
-        precondition(build.version == older)
+        precondition(build.version == older && build.number == 2)
     }
 
     try verify(helper:false, updates:false)
@@ -265,23 +443,7 @@ func runPlanTest() throws {
     let baseline = try Data(contentsOf:wasm)
     let starts = helper.starts
     // An active session skips the check before any network request or stop.
-    let key = try String(contentsOf:plan.core.folder.appendingPathComponent("local.key"), encoding:.utf8)
-    let port = try String(contentsOf:plan.core.folder.appendingPathComponent("port"), encoding:.utf8)
-    var request = URLRequest(url:URL(string:"http://127.0.0.1:\(port)/for")!)
-    request.httpMethod = "POST"
-    request.httpBody = Data("2s".utf8)
-    request.setValue(key,forHTTPHeaderField:"X-Coffee-Key")
-    let finished = DispatchSemaphore(value:0)
-    let session = URLSession(configuration:.ephemeral)
-    session.dataTask(with:request) { _, response, error in
-        precondition(error == nil && (response as? HTTPURLResponse)?.statusCode == 200)
-        finished.signal()
-    }.resume()
-    precondition(finished.wait(timeout:.now() + 3) == .success)
-    session.finishTasksAndInvalidate()
-    let livePair = try LocalPair(port:port,key:key)
-    let active = try livePair.managed()
-    precondition(active)
+    let livePair = try startFixtureSession(plan,duration:"2s")
     requireFailure { try check(day.addingTimeInterval(86_400),candidate:true) }
     requireFailure { try livePair.reserveIdle() }
     precondition(fetches == 2 && starts == helper.starts)
@@ -336,6 +498,7 @@ func runPlanTest() throws {
 }
 do {
     try runTest()
+    try runFirstSetupTest()
     try runPlanTest()
 } catch {
     print("Installer test failed:",error.localizedDescription)

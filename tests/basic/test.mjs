@@ -28,7 +28,7 @@ function readManifest(){
 
 test('Basic package contains just two commands, a setup-only widget and two narrow capabilities',()=>{
   const {capabilities,commands,widgets,...meta}=readManifest();
-  assert.deepEqual(meta,{schema:2,abi:1,slug:'coffee',title:'Coffee',version:'1.6.0',icon:'mug',tint:'amber',wasm:'plugin.wasm'});
+  assert.deepEqual(meta,{schema:2,abi:1,slug:'coffee',title:'Coffee',version:'1.6.1',icon:'mug',tint:'amber',wasm:'plugin.wasm'});
   assert.deepEqual(capabilities,{open:['switchblade://','https://'],store:true});
   assert.deepEqual(commands.map(({keywords,...command})=>command),[
     {name:'status',title:'Coffee',mode:'view'},

@@ -6,8 +6,10 @@ struct CoffeeInstallerApp: App {
     @NSApplicationDelegateAdaptor(InstallerController.self) private var controller
 
     init() {
-        if CommandLine.arguments.dropFirst().first == "--check-for-updates" {
-            exit(UpdateRunner.run())
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments == ["--check-for-updates"] { exit(UpdateRunner.run()) }
+        if arguments.first?.hasPrefix("--") == true {
+            exit(SetupCommand.run(arguments))
         }
     }
 

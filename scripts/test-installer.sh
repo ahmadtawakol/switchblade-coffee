@@ -16,5 +16,12 @@ for bin in "$app/Contents/MacOS/CoffeeInstaller" "$helper"; do
         echo 'Unexpected runtime dependency' >&2; exit 1
     fi
 done
-/usr/bin/xcrun swiftc -swift-version 5 -O -warnings-as-errors installer/CoffeeInstaller.swift installer/LocalPair.swift installer/SetupPlan.swift installer/ReleaseFeed.swift tests/installer/main.swift -o "$temp/installer-test"
+cli="$app/Contents/MacOS/CoffeeInstaller"
+"$cli" --help | grep -Fq -- '--setup --helper on|off --updates on|off'
+if "$cli" --setup --helper on >"$temp/incomplete" 2>&1; then exit 1; fi
+grep -Fq -- '--setup --helper' "$temp/incomplete"
+if SWITCHBLADE_HOME="$temp/custom" "$cli" --setup --helper off --updates off >"$temp/profile" 2>&1; then exit 1; fi
+grep -Fq 'default Switchblade profile' "$temp/profile"
+echo 'Packaged setup command, explicit choices and profile guard passed.'
+/usr/bin/xcrun swiftc -swift-version 5 -O -warnings-as-errors installer/CoffeeInstaller.swift installer/LocalPair.swift installer/SetupPlan.swift installer/SetupCommand.swift installer/ReleaseFeed.swift tests/installer/main.swift -o "$temp/installer-test"
 PATH=/no-tools DEVELOPER_DIR=/no-developer-tools "$temp/installer-test" "$app"

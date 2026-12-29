@@ -106,7 +106,7 @@ var keepAwakeCheck: Timer?
             result["rows"] = engine.handle("schedules", "")["rows"] ?? ""
         }
     }
-    result["version"] = "1.6.0"
+    result["version"] = "1.6.1"
     result["menu"] = menuEnabled ? "on" : "off"
     display(result)
     return result

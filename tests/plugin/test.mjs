@@ -109,7 +109,7 @@ test('Status requests are idempotent, start and stop explicit, external state di
 });
 test('Ordinary Toggle is a one-shot no-view command with no widget argument',()=>{
   const manifest=readFileSync(new URL('../../plugin/switchblade.toml',import.meta.url),'utf8');
-  assert.match(manifest,/^version = "1\.6\.0\+off"$/m);
+  assert.match(manifest,/^version = "1\.6\.1\+off"$/m);
   const toggle=manifest.split('[[commands]]').find(entry=>/^name = "toggle"$/m.test(entry));
   assert.match(toggle,/^mode = "no-view"$/m);
   const c=launch('toggle');
@@ -271,7 +271,7 @@ test('Mug is outlined when off, filled when on, and alert states keep their mean
 
 test('The root widget acknowledges the icon the host loaded, independently of the requested state',()=>{
   for(const [suffix, symbol, fixture] of [['off','mug',on],['on','mug.fill',off]]){
-    const c=launch('status','widget','1.6.0+'+suffix);
+    const c=launch('status','widget','1.6.1+'+suffix);
     assert.deepEqual(c.icons,[symbol]);
     c.respond({...fixture,watch:'1.2'});
     assert.deepEqual(c.icons,[symbol]);

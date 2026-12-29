@@ -8,14 +8,16 @@ You’ll need an Apple silicon Mac running macOS 15 or later with Switchblade in
 
 ### Install with AI
 
-Copy the prompt below and paste it into an AI assistant that can run commands on your Mac. Coffee Basic requests permission to save its own settings and open Switchblade and HTTPS links. After installation, the assistant will ask about Coffee Helper and Automatic Updates separately. You can choose either, both or neither.
+For a fresh install, paste this prompt into an AI assistant that can run commands on your Mac. Coffee Basic can save its own settings and open Switchblade and HTTPS links. After you approve those permissions, the assistant will ask about Coffee Helper and Automatic Updates separately and install only what you choose. You may need to approve a macOS prompt.
 
 ```text
 Install Coffee Basic on my Mac using the Switchblade CLI at
 /Applications/Switchblade.app/Contents/MacOS/switchblade
 
-1. Check for Coffee with `ext list --json`. If Switchblade is missing,
-   the check fails, or Coffee is already installed, stop and tell me.
+1. Use the default profile. Check for Coffee with `ext list --json`.
+   Stop and tell me if Switchblade is missing, the check fails, a custom
+   profile is in use, Coffee is listed, or this path already exists.
+   ~/.config/switchblade/extensions/coffee
 2. Run `ext install github:ahmadtawakol/switchblade-coffee` without --yes.
    Show me the requested permissions and wait for my approval. If the
    terminal requires --yes, rerun with that flag only after I approve.
@@ -26,13 +28,22 @@ Install Coffee Basic on my Mac using the Switchblade CLI at
      a live mug widget, timers, schedules and app-based sessions.
    - Do you want to enable Automatic Updates? Coffee will check GitHub
      daily and install verified updates when idle, even without the helper.
-5. If I decline both, keep Basic and skip the download. If I choose
-   one or both, download the official installer from GitHub.
+5. If I decline both, keep Basic and skip to step 7. Otherwise, download
+   and unzip the official installer in a private temporary folder.
    https://github.com/ahmadtawakol/switchblade-coffee/releases/latest/download/Coffee-Installer-macOS.zip
-   Unzip it and ask me to open Coffee Installer. Guide me through turning
-   on only the options I chose and clicking Update Coffee or Install Coffee.
+   Verify the app with `codesign --verify --deep --strict` and
+   `spctl --assess --type execute --verbose=2`. Require Notarized
+   Developer ID and a version matching Basic (1.6.1 or later).
+   Stop if any check fails.
+6. Apply my choices for me. In the extracted folder run this command,
+   replacing H and U independently with on for yes or off for no.
+   "./Coffee Installer.app/Contents/MacOS/CoffeeInstaller" --setup --helper H --updates U
+   Wait for a successful exit and check both reported settings against
+   my answers. If setup fails, stop and tell me the error.
+7. Verify Coffee with `ext list --json`, report which options are enabled
+   and tell me how to open Coffee. Leave Keep Awake unchanged.
 
-Show me how to open Coffee in Switchblade. Leave Keep Awake unchanged.
+Never use sudo or bypass macOS security. Leave system approvals to me.
 ```
 
 ### Install in Terminal
@@ -62,7 +73,7 @@ Select **Install Optional Helper…** in Coffee or select the **Install helper t
 - **Coffee Helper** adds the live widget and advanced commands. It starts at login and keeps timers running when Switchblade is closed.
 - **Automatic Updates** checks GitHub once a day and installs verified releases when idle. It runs briefly and exits. It can update Basic without enabling the sleep helper.
 
-Confirm your choices, then reopen the launcher. With both switches off, no native background job is installed. macOS requires you to open the installer yourself before adding native components.
+Confirm your choices, then reopen the launcher. With both switches off, no native background job is installed. If your assistant already applied your choices, you can skip this step. To change them later, open Coffee Installer.
 
 ## With Coffee Helper
 

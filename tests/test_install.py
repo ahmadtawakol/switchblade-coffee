@@ -29,7 +29,7 @@ MANIFEST = b'''schema = 2
 abi = 1
 slug = "coffee"
 title = "Coffee"
-version = "1.6.0+off"
+version = "1.6.1+off"
 icon = "mug"
 wasm = "plugin.wasm"
 

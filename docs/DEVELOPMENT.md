@@ -30,6 +30,18 @@ The preview is ad-hoc signed for local review. Do not distribute the preview or 
 - **Native installer** — SwiftUI in `installer/` installs, updates and removes the paired files. It validates the staged plugin with Switchblade and restores the previous helper and files if an upgrade fails. The integration test extracts the ZIP, verifies signatures and runtime dependencies, and exercises the installer using a temporary home with the real helper. A test driver replaces launchctl. Runtime checks use an empty tool search path.
 - **Source installation** — `python3 scripts/install.py check` compiles the helper locally and validates a temporary plugin. The older developer-only Python installer is intended for isolated source testing of the helper. Use the native installer for mode changes and update management. The Python installer tests use a disposable home and fake service responses.
 
+## Command-line setup
+
+Coffee Installer 1.6.1 and later can add optional components to a fresh GitHub installation. From the extracted release directory, run `"./Coffee Installer.app/Contents/MacOS/CoffeeInstaller" --help` to see the syntax. A terminal assistant can use the same command as a person. For example, to install the helper and leave automatic updates off, run
+
+```sh
+"./Coffee Installer.app/Contents/MacOS/CoffeeInstaller" --setup --helper on --updates off
+```
+
+Both arguments are required, in that order. Use `on` or `off` for each. If both are off, skip the installer. The command requires a signed, notarized release, the default Switchblade profile and a normal user session. It checks the two Basic files against the bundled version and refuses to replace an existing setup. Open the installer window for changes or repairs.
+
+On success the command exits with zero and reports both choices after checking the installed files and login items. On failure it exits with a nonzero status and writes the error to standard error. The preview build can exercise the parser and the isolated installer tests. It cannot apply options through the signed setup command.
+
 ## Update checks
 
 `SetupPlan` registers a separate scheduled task only after the user requests automatic updates. The job checks eligibility at login and hourly. A private timestamp limits GitHub requests to once per 24 hours. A running Coffee session defers a check. The updater does not reinstate a manually deleted plugin or add a helper to a Basic installation.

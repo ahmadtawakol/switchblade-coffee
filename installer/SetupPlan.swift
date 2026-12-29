@@ -47,8 +47,33 @@ struct SetupPlan: Sendable {
         return try body()
     }
 
-    func apply(helper: Bool, updates: Bool) throws {
+    // The command line can add options to a fresh GitHub installation only.
+    // Recheck under the same lock as the install so a second request cannot
+    // silently replace the first user's choices, even if it passed preflight.
+    private func requireFreshBasic() throws {
+        let fm = FileManager.default
+        let basic = core.contents.appendingPathComponent("Resources/basic")
+        let existing = [core.helper, core.plist, updater.app, updater.plist,
+                        core.target.appendingPathComponent(CoffeeInstaller.marker)] +
+            ["local.key", "port", "schedule.json", "menu-enabled"].map { core.folder.appendingPathComponent($0) }
+        guard basicInstalled, !existing.contains(where: { fm.fileExists(atPath:$0.path) }),
+              try !core.service.loaded(), try !updater.service.loaded() else {
+            throw InstallError("Setup requires a fresh Coffee Basic installation. Open Coffee Installer to manage an existing setup.")
+        }
+        for name in ["switchblade.toml", "plugin.wasm"] {
+            guard fm.contentsEqual(atPath:core.target.appendingPathComponent(name).path,
+                                   andPath:basic.appendingPathComponent(name).path) else {
+                throw InstallError("This installer and Coffee Basic don’t match. No options were changed.")
+            }
+        }
+    }
+
+    func apply(helper: Bool, updates: Bool, firstSetupOnly: Bool = false) throws {
         try withLock {
+            if firstSetupOnly {
+                try requireFreshBasic()
+                if !helper && !updates { return }
+            }
             _ = try core.verifyIdle()
             if updates {
                 try updater.replacing(with:core.contents.deletingLastPathComponent(), scheduled:false) {
@@ -56,8 +81,14 @@ struct SetupPlan: Sendable {
                 }
             } else {
                 // Never leave a previously enabled updater active on a successful opt-out.
-                try updater.disable()
+                if !firstSetupOnly { try updater.disable() }
                 try core.install(withHelper:helper)
+            }
+            if firstSetupOnly {
+                guard helperInstalled == helper, basicInstalled == !helper, updatesEnabled == updates,
+                      try core.service.loaded() == helper, try updater.service.loaded() == updates else {
+                    throw InstallError("Couldn’t confirm Coffee’s login items. Check Coffee Installer and Login Items & Extensions.")
+                }
             }
         }
     }

@@ -76,7 +76,7 @@ export function launch(name='status', {type='cmd', arg='', store=new Map(), deny
   assert.equal(api.plugin_abi_version(),1);
   const tr={t:type,n:name};
   if(type==='cmd'&&arg)tr.a=arg;
-  input=encode({tr,pl:{s:'coffee',v:'1.6.0'},env:{p:'macos',th:'dark'},now:1780000000000,mono:100});
+  input=encode({tr,pl:{s:'coffee',v:'1.6.1'},env:{p:'macos',th:'dark'},now:1780000000000,mono:100});
   const handle=api.plugin_init(input.length);
   assert(handle!==0n,output?.toString());
   function view(){

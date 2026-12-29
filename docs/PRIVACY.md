@@ -6,6 +6,8 @@ Basic runs inside Switchblade's WebAssembly sandbox. It can remember whether you
 
 The standard installer downloads `switchblade.toml` and `plugin.wasm` from GitHub Releases. As with other downloads, GitHub receives an ordinary request. With both optional switches off, Coffee installs no native background jobs.
 
+The [AI installation prompt](https://github.com/ahmadtawakol/switchblade-coffee#install-with-ai) asks your assistant to run commands locally. If you opt into either feature, it downloads Coffee Installer and passes both choices to its setup command. The installer checks the signed app and applies the same choices as the installer window. Coffee does not send your files or pairing key to the assistant. Your assistant may see command output, including installed extension names.
+
 ## Optional Coffee Helper
 
 The helper runs as your macOS user outside the plugin sandbox. A per-user login item keeps it available when the launcher is closed. An authenticated loopback connection on `127.0.0.1` connects it to the advanced plugin. The installer generates the key and chooses the port on your Mac.
