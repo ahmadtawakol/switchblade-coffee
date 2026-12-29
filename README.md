@@ -4,15 +4,38 @@ Coffee is a [Switchblade](https://github.com/anomalyco/switchblade) plugin that 
 
 ## Install from GitHub
 
-Run this once in Terminal, then review Switchblade’s permission prompt.
+You’ll need an Apple silicon Mac running macOS 15 or later with Switchblade in Applications. Choose **one** method below. Neither requires Xcode, Apple’s Command Line Tools, Python or Homebrew.
+
+### Install with AI
+
+Copy the prompt below and paste it into an AI assistant that can run commands on your Mac. Review the permissions when it asks. Coffee Basic can save its own settings and open Switchblade and HTTPS links.
+
+```text
+Install Coffee Basic on my Mac using the Switchblade CLI at
+/Applications/Switchblade.app/Contents/MacOS/switchblade
+
+1. Check for Coffee with `ext list --json`. If Switchblade is missing,
+   the check fails, or Coffee is already installed, stop and tell me.
+2. Run `ext install github:ahmadtawakol/switchblade-coffee` without --yes.
+   Show me the requested permissions and wait for my approval. If the
+   terminal requires --yes, rerun with that flag only after I approve.
+3. Run `ext list --json` again. Verify that Coffee and Toggle Caffeinate
+   are listed, then tell me how to open Coffee in Switchblade.
+
+Leave Coffee Helper, automatic updates and Keep Awake unchanged.
+```
+
+### Install in Terminal
+
+Run this command once, then review Switchblade’s permission prompt.
 
 ```sh
 /Applications/Switchblade.app/Contents/MacOS/switchblade ext install github:ahmadtawakol/switchblade-coffee
 ```
 
-Open **Coffee** in Switchblade. Choose **Toggle Caffeinate** to use the built-in Keep Awake command immediately. **Continue Without Helper** dismisses the offer. You can change your mind in **Coffee Settings**.
+### First run
 
-Coffee targets Apple silicon Macs with macOS 15 or later and Switchblade in Applications. You don’t need Xcode, Apple’s Command Line Tools, Python or Homebrew.
+Open **Coffee** in Switchblade. Choose **Toggle Caffeinate** to use the built-in Keep Awake command immediately. **Continue Without Helper** dismisses the offer. You can change your mind in **Coffee Settings**.
 
 | | Basic | With Coffee Helper |
 | --- | --- | --- |
