@@ -68,10 +68,10 @@ For a Basic-only install with no optional jobs, run `/Applications/Switchblade.a
 - **Unknown icon warning** — Switchblade 0.1.4 may warn about `mug` and `mug.fill`. Both are native macOS symbols.
 - **Clicking the mug opens controls** — Use **Toggle Caffeinate** directly. With the helper installed, Coffee checks the pointer against the live card layout. Some virtual pointers do not move the system cursor.
 
-Read [local data and permissions](PRIVACY.md) before sharing bug reports. Never upload installed files or pairing keys.
+Read [local data and permissions](docs/PRIVACY.md) before sharing bug reports. Never upload installed files or pairing keys.
 
 ## Development and credits
 
-[Build, test and package Coffee](DEVELOPMENT.md). This independent community project is inspired by [Coffee for Raycast](https://www.raycast.com/mooxl/coffee). It uses the Switchblade plugin SDK and has no Raycast runtime dependency.
+[Build, test and package Coffee](docs/DEVELOPMENT.md). This independent community project is inspired by [Coffee for Raycast](https://www.raycast.com/mooxl/coffee). It uses the Switchblade plugin SDK and has no Raycast runtime dependency.
 
-Coffee is available under the [MIT license](LICENSE). See [third-party notices](THIRD_PARTY.md).
+Coffee is available under the [MIT license](LICENSE). See [third-party notices](docs/THIRD_PARTY.md).

@@ -14,7 +14,7 @@ schedule.json
 menu-enabled
 .switchblade-coffee
 *.plist
-!Installer/Info.plist
+!installer/Info.plist
 *.icns
 *.iconset/
 

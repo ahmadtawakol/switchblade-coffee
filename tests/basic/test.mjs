@@ -9,7 +9,7 @@ const ids=c=>c.rows().map(r=>r.i);
 
 // This manifest uses only single-line JSON-compatible values and simple tables.
 function readManifest(){
-  const source=readFileSync(new URL('../switchblade.toml',import.meta.url),'utf8');
+  const source=readFileSync(new URL('../../basic/switchblade.toml',import.meta.url),'utf8');
   assert.equal(source.split('\n')[0],'# Coffee for Switchblade | Basic | v1');
   const manifest={commands:[],widgets:[]};
   let table=manifest;

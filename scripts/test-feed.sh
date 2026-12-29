@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp"
 /usr/bin/xcrun --sdk macosx swiftc -swift-version 5 -target arm64-apple-macosx15.0 -O \
     -warnings-as-errors -module-cache-path "$tmp/cache" \
-    Installer/ReleaseFeed.swift tests/feed/main.swift -o "$tmp/test"
+    installer/ReleaseFeed.swift tests/feed/main.swift -o "$tmp/test"
 "$tmp/test" "$archive" "$tmp" "$mode"
 app="$tmp/unpacked/Coffee Installer.app"
 /usr/bin/codesign --verify --strict --deep "$app"

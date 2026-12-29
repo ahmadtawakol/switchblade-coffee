@@ -1,8 +1,10 @@
 # Building and distributing Coffee
 
-[Install Coffee Basic from GitHub](README.md#install-from-github) with Switchblade’s built-in installer. The optional Coffee Installer app adds the helper, automatic updates or both. Only maintainers need build tools. This project targets Apple silicon and macOS 15 or later.
+[Install Coffee Basic from GitHub](../README.md#install-from-github) with Switchblade’s built-in installer. The optional Coffee Installer app adds the helper, automatic updates or both. Only maintainers need build tools. This project targets Apple silicon and macOS 15 or later.
 
 ## Local build
+
+Run these commands from the root of the Coffee repository.
 
 Use Xcode or Apple’s Command Line Tools, Python 3.9+, Git, Node.js 20+, `wasm-ld` on PATH and Switchblade in Applications. The pinned Switchblade SDK builds the WebAssembly module. Its toolchain script downloads and verifies Blood 0.0.26.
 
@@ -11,8 +13,8 @@ export SWITCHBLADE_REPO="$(mktemp -d)/switchblade"
 git clone --filter=blob:none https://github.com/anomalyco/switchblade.git "$SWITCHBLADE_REPO"
 git -C "$SWITCHBLADE_REPO" checkout --detach 5c9960ff1a4a5554598df506c7092086f969e05c
 bash "$SWITCHBLADE_REPO/scripts/install-toolchain.sh" macos-arm64
-bash build.sh
-bash test.sh
+bash scripts/build.sh
+bash scripts/test.sh
 bash scripts/test-basic.sh
 bash scripts/build-installer.sh preview
 bash scripts/test-installer.sh
@@ -24,15 +26,15 @@ The preview is ad-hoc signed for local review. Do not distribute the preview or 
 ## Packages and tests
 
 - **Plugins** — `basic/` holds the two-file public GitHub plugin. `plugin/` contains the advanced template paired by the installer. Both use schema 2 with the same slug. Node runs the compiled module against a CBOR host fixture. Never copy a live module back to this folder. It contains a private key.
-- **Helper** — Swift engine tests create temporary power assertions. Battery, scheduling, icon and widget tests use temporary settings. The helper is embedded as a separate signed executable in the installer.
-- **Native installer** — SwiftUI in `Installer/` installs, updates and removes the paired files. It validates the staged plugin with Switchblade and restores the previous helper and files if an upgrade fails. The integration test extracts the ZIP, verifies signatures and runtime dependencies, and exercises the installer using a temporary home with the real helper. A test driver replaces launchctl. Runtime checks use an empty tool search path.
-- **Source installation** — `python3 install.py check` compiles the helper locally and validates a temporary plugin. The older developer-only Python installer is intended for isolated source testing of the helper. Use the native installer for mode changes and update management. The Python installer tests use a disposable home and fake service responses.
+- **Helper** — The Swift files in `helper/` handle sleep sessions, schedules, the menu bar and widget clicks. Engine tests create temporary power assertions. Battery, scheduling, icon and widget tests use temporary settings. The helper is embedded as a separate signed executable in the installer.
+- **Native installer** — SwiftUI in `installer/` installs, updates and removes the paired files. It validates the staged plugin with Switchblade and restores the previous helper and files if an upgrade fails. The integration test extracts the ZIP, verifies signatures and runtime dependencies, and exercises the installer using a temporary home with the real helper. A test driver replaces launchctl. Runtime checks use an empty tool search path.
+- **Source installation** — `python3 scripts/install.py check` compiles the helper locally and validates a temporary plugin. The older developer-only Python installer is intended for isolated source testing of the helper. Use the native installer for mode changes and update management. The Python installer tests use a disposable home and fake service responses.
 
 ## Update checks
 
 `SetupPlan` registers a separate scheduled task only after the user requests automatic updates. The job checks eligibility at login and hourly. A private timestamp limits GitHub requests to once per 24 hours. A running Coffee session defers a check. The updater does not reinstate a manually deleted plugin or add a helper to a Basic installation.
 
-`Installer/ReleaseFeed.swift` checks the current signer before contacting GitHub. The feed accepts a newer stable version and a higher bundle build, an exact release URL, a bounded ZIP, the same Developer ID team and code identifiers, and a notarized Gatekeeper assessment. It rejects ad-hoc previews. The helper grants a short idle reservation during replacement. Installation validates the paired files and checks the new helper version. Failed upgrades restore the preceding files and the previous updater.
+`installer/ReleaseFeed.swift` checks the current signer before contacting GitHub. The feed accepts a newer stable version and a higher bundle build, an exact release URL, a bounded ZIP, the same Developer ID team and code identifiers, and a notarized Gatekeeper assessment. It rejects ad-hoc previews. The helper grants a short idle reservation during replacement. Installation validates the paired files and checks the new helper version. Failed upgrades restore the preceding files and the previous updater.
 
 Tests use local releases and mock launchd registration. They exercise all four configuration choices, an active-session deferral, signed-release policy checks, simulated upgrades and rollback. Use a clean Mac account for a production Gatekeeper and login check.
 

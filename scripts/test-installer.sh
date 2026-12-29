@@ -16,5 +16,5 @@ for bin in "$app/Contents/MacOS/CoffeeInstaller" "$helper"; do
         echo 'Unexpected runtime dependency' >&2; exit 1
     fi
 done
-/usr/bin/xcrun swiftc -swift-version 5 -O -warnings-as-errors Installer/CoffeeInstaller.swift Installer/LocalPair.swift Installer/SetupPlan.swift Installer/ReleaseFeed.swift tests/installer/main.swift -o "$temp/installer-test"
+/usr/bin/xcrun swiftc -swift-version 5 -O -warnings-as-errors installer/CoffeeInstaller.swift installer/LocalPair.swift installer/SetupPlan.swift installer/ReleaseFeed.swift tests/installer/main.swift -o "$temp/installer-test"
 PATH=/no-tools DEVELOPER_DIR=/no-developer-tools "$temp/installer-test" "$app"

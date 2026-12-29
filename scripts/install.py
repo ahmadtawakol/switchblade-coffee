@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent
 switchblade = Path("/Applications/Switchblade.app/Contents/MacOS/switchblade")
 home = Path.home()
 folder = home / "Library/Application Support/SwitchbladeCoffee"
@@ -97,7 +97,7 @@ def build_helper():
         out = Path(tmp) / "CoffeeHelper"
         subprocess.run(["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-swift-version", "5",
                         "-O", "-target", "arm64-apple-macosx15.0", *sources, "-o", out],
-                       cwd=root, check=True)
+                       cwd=root / "helper", check=True)
         subprocess.run(["/usr/bin/codesign", "--verify", out], check=True)
         return out.read_bytes()
 
@@ -105,7 +105,7 @@ def build_helper():
 def template():
     path = root / "plugin/plugin.wasm"
     require(path.is_file() and not path.is_symlink(),
-            "Missing plugin.wasm. Use the Coffee release ZIP or run bash build.sh first.")
+            "Missing plugin.wasm. Run bash scripts/build.sh first.")
     wasm = path.read_bytes()
     manifest = (root / "plugin/switchblade.toml").read_bytes()
     require(wasm.startswith(b"\0asm\1\0\0\0") and wasm.count(sentinel) == 1
@@ -248,7 +248,7 @@ def main():
     elif sys.argv[1:] == ["remove"]:
         uninstall()
     else:
-        sys.exit("Usage: python3 install.py check | install | status | remove")
+        sys.exit("Usage: python3 scripts/install.py check | install | status | remove")
 
 
 if __name__ == "__main__":

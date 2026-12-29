@@ -38,7 +38,7 @@ function decode(b){
 }
 
 // A small host for ABI v1. No networking, file writes or executable URL handlers.
-export const binary = readFileSync(new URL('../plugin.wasm',import.meta.url));
+export const binary = readFileSync(new URL('../../basic/plugin.wasm',import.meta.url));
 const wasm=new WebAssembly.Module(binary);
 
 export function launch(name='status', {type='cmd', arg='', store=new Map(), deny=[]}={}){

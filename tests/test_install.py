@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 
 HERE = Path(__file__).resolve().parent
-INSTALLER = HERE.parent / "install.py"
+INSTALLER = HERE.parent / "scripts" / "install.py"
 KEY_SLOT = b"COFFEE_LOCAL_KEY_" + b"X" * 47
 ORIGIN = b"127.0.0.1:56631"
 PORT = 61234
@@ -80,11 +80,11 @@ class InstallerTests(unittest.TestCase):
         sock.return_value.getsockname.return_value = ("127.0.0.1", PORT)
         # Load a fresh installer next to fake artifacts; never import a live user configuration.
         mod = types.ModuleType("_coffee_installer_test")
-        mod.__file__ = str(self.package / "install.py")
+        mod.__file__ = str(self.package / "scripts" / "install.py")
         stack.enter_context(patch.dict(sys.modules, {mod.__name__: mod}))
         exec(compile(INSTALLER.read_bytes(), str(INSTALLER), "exec"), vars(mod))
         self.installer = mod
-        mod.root = self.package
+        self.assertEqual(mod.root, self.package)
         mod.switchblade = self.validator
         stack.enter_context(patch.object(mod, "build_helper", side_effect=self.helper.read_bytes))
         self.folder = mod.folder
